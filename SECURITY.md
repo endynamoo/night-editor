@@ -13,6 +13,11 @@
 6. **No nagging.** One question at a time, for all sessions together. The words you said no to are not asked again on the same day, however they are
    explained. With other words they can be, and so the questions of a day have a limit.
 
+7. **Nothing goes public by the way.** An upload is private in any case. Who may see a video is a question of its own, and it says so in red.
+8. **The file you saw is the file that is sent.** A video's fingerprint is taken before the question and compared before its last piece leaves. Without that
+   piece there is no video. Of a picture not the file is sent, but what was drawn anew from it: no place, no name, nothing behind the last pixel.
+9. **Only pictures and videos leave this computer**, from files of this computer, looked at inside and not only by their name.
+
 If you find a way round one of these, please report it.
 
 ## What it does not promise
@@ -33,7 +38,12 @@ If you find a way round one of these, please report it.
 - **Against letters that look alike.** A Cyrillic "а" in a word is coloured like any change, but only in a link's name does it raise an alarm.
 - **Against every link.** Most new web addresses, e-mail addresses and @names are called out. The alarm is for names with other than Latin letters, names in
   code or in numbers, and an @ in front of the real one. `youtube.com.evil.example` is called out like any new link, without an alarm. Hashtags are not.
-- **For more than the words.** Undo brings back title, description and tags. A spoken language that YouTube had to be told stays.
+- **For everything after an undo.** It brings back title, description, tags, picture, category and visibility. A spoken language that YouTube had to be told
+  stays. A picture that YouTube had picked comes back as one of your own, in the size YouTube shows. What was public may have been seen.
+- **For what a video says of itself.** A video file is sent as it is, with all that its maker wrote into it. If it says where it was filmed, the window
+  tells you; YouTube gets it all the same.
+- **For the preview.** It has no sound and shows one file: that is what "Play" is for. The program that draws it is a separate one without a permission or an
+  answer to give, but it runs as you, and reading videos takes a lot of code. Do not let your AI upload files from people you do not trust.
 - **Against a tired yes.** It can make you look. It cannot make you read.
 
 ## Moving the line

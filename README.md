@@ -47,9 +47,23 @@ What is easy to get wrong with YouTube in particular:
 
 ## The tools
 
-`channel`, `videos`, `video`, `stats`, `comments` and `changes` only read. `video_edit` changes title, description and tags, `undo` takes a
-change back, and both ask you. (For `comments` YouTube wants the permission to change things, although they are only read. Without it, everything
-else still works.) That is all for now. [What comes next](#what-comes-next).
+| Only reading | |
+|---|---|
+| `channel`, `videos`, `video` | Names, words, numbers |
+| `stats` | Views, minutes and subscribers day by day |
+| `comments` | YouTube wants the permission to change things for these, although they are only read |
+| `changes` | What was changed here |
+
+| Each one asks you | |
+|---|---|
+| `video_edit` | Title, description, tags |
+| `thumbnail_set` | The picture, a Short's too. You see the old and the new one, cut as YouTube will cut it |
+| `video_upload` | A new video, **always private**. It plays in the window, beside its title, description and tags |
+| `video_visibility` | Public, unlisted or private, now or at a time. A question of its own, so that nothing goes public by the way |
+| `video_category` | One or many videos in one question |
+| `undo` | Takes a change back. An upload it cannot: there is no delete in here |
+
+[What comes next](#what-comes-next).
 
 ## Try the window
 
@@ -133,8 +147,7 @@ uv run pytest -m window   # opens real windows for a moment
 
 ## What comes next
 
-Thumbnails and playlists, then uploads (always private first) and publishing as a step of its own, then answers to comments. Each with the same
-window. Deleting is not planned.
+Playlists, then answers to comments. Each with the same window. Deleting is not planned.
 
 ## Licence
 

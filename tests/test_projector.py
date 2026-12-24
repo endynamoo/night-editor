@@ -83,7 +83,8 @@ def test_what_it_cannot_read_ends_quietly(tmp_path: Path, running: list[Projecto
 
 def test_the_window_itself_never_has_the_code_that_reads_videos() -> None:
     code = "import sys, night_editor.window, night_editor.server; print('av' in sys.modules)"
-    assert subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True).stdout.strip() == "False"
+    said = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, check=True).stdout
+    assert said.strip() == "False"
 
 
 def test_it_ends_when_nobody_looks_any_more(tmp_path: Path, running: list[Projector]) -> None:
