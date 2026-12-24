@@ -14,6 +14,7 @@ from datetime import date, timedelta
 from typing import Any, Final, Protocol, Self
 
 from night_editor.errors import NightEditorError
+from night_editor.film import Film
 
 DATA: Final = "https://youtube.googleapis.com/youtube/v3/"
 UPLOAD: Final = "https://youtube.googleapis.com/upload/youtube/v3/"
@@ -22,7 +23,7 @@ ANALYTICS: Final = "https://youtubeanalytics.googleapis.com/v2/"
 _READS: Final = frozenset({DATA + "channels", DATA + "videos", DATA + "playlistItems", ANALYTICS + "reports"})
 # YouTube wants the permission to change things for this one, even though it only reads.
 _READS_WITH_WRITE: Final = frozenset({DATA + "commentThreads"})
-_WRITES: Final = frozenset({("PUT", DATA + "videos"), ("POST", UPLOAD + "thumbnails/set")})
+_WRITES: Final = frozenset({("PUT", DATA + "videos"), ("POST", UPLOAD + "thumbnails/set"), ("POST", UPLOAD + "videos")})
 
 _COMMENTS_NEED_MORE: Final = (
     "YouTube shows comments only to programs that may also change the channel. If the user wants that, they can allow "
@@ -32,6 +33,23 @@ _COMMENTS_NEED_MORE: Final = (
 TITLE_MOST: Final = 100
 DESCRIPTION_MOST: Final = 5000
 TAGS_MOST: Final = 500
+CATEGORIES: Final = {
+    "1": "Film & Animation",
+    "2": "Autos & Vehicles",
+    "10": "Music",
+    "15": "Pets & Animals",
+    "17": "Sports",
+    "19": "Travel & Events",
+    "20": "Gaming",
+    "22": "People & Blogs",
+    "23": "Comedy",
+    "24": "Entertainment",
+    "25": "News & Politics",
+    "26": "Howto & Style",
+    "27": "Education",
+    "28": "Science & Technology",
+    "29": "Nonprofits & Activism",
+}
 SHORT_MOST: Final = 180  # seconds
 
 
@@ -64,6 +82,12 @@ class Transport(Protocol):
         body: Mapping[str, Any] | bytes | None,
         headers: Mapping[str, str],
     ) -> Reply: ...
+
+    def upload(
+        self, url: str, params: Mapping[str, str], body: Mapping[str, Any], film: Film, check: Callable[[], None]
+    ) -> Reply:
+        """Sends a whole file, and its last piece only if it is still the one that was looked at. `NoAnswer` only if
+        that last piece may have arrived: without it there is no video."""
 
 
 _CONTROL: Final = {"Cc", "Zl", "Zp", "Cs"}
@@ -250,7 +274,10 @@ class YouTube:
             transport = self._write
         else:
             raise YouTubeError(f"{method} of this kind is not something Night Editor does")
-        reply = transport.send(method, url, params, body, headers or {})
+        return self._judged(transport.send(method, url, params, body, headers or {}))
+
+    @staticmethod
+    def _judged(reply: Reply) -> Mapping[str, Any]:
         if reply.status == 412:  # noqa: PLR2004  (If-Match: somebody else was faster)
             raise ChangedMeanwhile("the video was changed by somebody else in the meantime; nothing was written")
         if not 200 <= reply.status < 300:  # noqa: PLR2004
@@ -364,11 +391,27 @@ class YouTube:
 
     # --- Writing ---------------------------------------------------------------------------------------------------
 
-    def write_text(self, video: Video, text: VideoText) -> None:
+    def write_text(self, video: Video, text: VideoText) -> str:
         """Replaces the words of `video`, if it is still the one that was read."""
         headers = {"If-Match": video.etag} if video.etag else {}
         self._call("PUT", DATA + "videos", {"part": "snippet"}, {"id": video.id, "snippet": text.to_snippet()}, headers)
+        return video.id
 
-    def write_picture(self, video: Video, jpeg: bytes) -> None:
+    def write_picture(self, video: Video, jpeg: bytes) -> str:
         params = {"videoId": video.id, "uploadType": "media"}
         self._call("POST", UPLOAD + "thumbnails/set", params, jpeg, {"Content-Type": "image/jpeg"})
+        return video.id
+
+    def upload(self, film: Film, text: VideoText, *, for_kids: bool, check: Callable[[], None]) -> str:
+        """A new video, private in any case, and its id."""
+        if self._write is None:
+            raise YouTubeError("this computer may only read the channel")
+        body = {
+            "snippet": text.to_snippet(),
+            "status": {"privacyStatus": "private", "selfDeclaredMadeForKids": for_kids},
+        }
+        params = {"uploadType": "resumable", "part": "snippet,status"}
+        made = self._judged(self._write.upload(UPLOAD + "videos", params, body, film, check))
+        if not (video_id := str(made.get("id", ""))):
+            raise NoAnswer("YouTube took the file and did not name the video")
+        return video_id

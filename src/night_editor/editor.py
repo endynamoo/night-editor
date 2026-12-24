@@ -12,6 +12,7 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
+from itertools import islice
 from typing import Any, Literal
 
 from filelock import FileLock, Timeout
@@ -19,11 +20,12 @@ from filelock import FileLock, Timeout
 from night_editor.archive import Archive, Cutting
 from night_editor.desk import Answer, Desk
 from night_editor.errors import NightEditorError
+from night_editor.film import Film, look_at
 from night_editor.ledger import Ledger
 from night_editor.picture import Shot, drawn_anew, read
-from night_editor.proof import Change, Picture, Proof
+from night_editor.proof import Change, NewVideo, Picture, Proof
 from night_editor.text import hidden_characters
-from night_editor.youtube import DESCRIPTION_MOST, NoAnswer, Video, VideoText, YouTube, YouTubeError
+from night_editor.youtube import CATEGORIES, DESCRIPTION_MOST, NoAnswer, Video, VideoText, YouTube, YouTubeError
 
 REASON_MOST = 300
 READ_BACK_TRIES = 4
@@ -63,13 +65,13 @@ class _Plan:
     """A change that is ready to be asked about, whatever it changes."""
 
     tool: str
-    video: Video
+    video: Video | None  # None: there is none yet
     proof: Proof
     wish: str
     before: dict[str, Any]
     after: dict[str, Any]
-    is_still: Callable[[Video], bool]  # what was shown as "before" is what is there
-    write: Callable[[], None]
+    is_still: Callable[[], bool]  # what was shown as "before" is what is there
+    write: Callable[[], str]  # gives back the video's id
     is_done: Callable[[Video], bool]
     old_picture: bytes | None = None
 
@@ -131,6 +133,32 @@ def picture_proof(video: Video, old: bytes, new: Shot, source: str, question: st
                 about_after=f"{new.size}, from {source}",
                 remark=new.remark,
             ),
+        ),
+    )
+
+
+def upload_proof(film: Film, text: VideoText, reason: str, *, for_kids: bool) -> Proof:
+    category = text.kept.get("categoryId", "")
+    settings = (
+        CATEGORIES.get(category, f"category {category}"),
+        f"spoken language {text.spoken}",
+        "made for kids" if for_kids else "not made for kids",
+    )
+    return Proof(
+        question="Upload this video?",
+        target="It goes up as private. Only you can see it until you publish it",
+        url="",
+        changes=tuple(
+            Change(field, "", after)
+            for field, after in (("Title", text.title), ("Description", text.description), ("Tags", _tags(text.tags)))
+            if after
+        ),
+        reason=_plain(reason),
+        video=NewVideo(
+            file=str(film.path),
+            about=film.about,
+            settings=" \u00b7 ".join(settings),
+            remark="The file says where it was filmed. YouTube gets to know that" if film.says_where else "",
         ),
     )
 
@@ -235,6 +263,11 @@ class Editor:
         self._may_write()
         with self._turn(check):
             cutting = self._find(change_id)
+            if not cutting.before:
+                raise Refused(
+                    f"change {cutting.id} was an upload, and Night Editor cannot delete. The user can do that "
+                    "themselves in YouTube Studio"
+                )
             video = self.youtube.video(cutting.video_id)
             question = f"Take back the change of {cutting.at[:10]}?"
             if "thumbnail" in cutting.before:
@@ -252,6 +285,38 @@ class Editor:
             video = self.youtube.video(video_id)
             shot = drawn_anew(raw, short=video.short)
             return self._picture("thumbnail_set", video, shot, file, "Change this video's picture?", reason, check)
+
+    def upload(
+        self,
+        file: str,
+        text: VideoText,
+        reason: str,
+        check: Callable[[], None],
+        *,
+        for_kids: bool = False,
+    ) -> Done:
+        """A new video, private. Who may see it is another question, asked by itself."""
+        self._may_write()
+        film = look_at(file)
+        with self._turn(check):
+            newest = self.youtube.videos(1)  # what is the same for all videos of a channel comes from there
+            kept = {"categoryId": "22"} | (dict(newest[0].text.kept) if newest else {})
+            new = replace(text, kept=kept).with_a_spoken_language()
+            if problems := new.problems():
+                raise Refused("YouTube would not take this: " + "; ".join(problems))
+            words = json.dumps([film.sha256, new.to_snippet(), for_kids], sort_keys=True)
+            plan = _Plan(
+                tool="video_upload",
+                video=None,
+                proof=upload_proof(film, new, reason, for_kids=for_kids),
+                wish=hashlib.sha256(words.encode()).hexdigest(),
+                before={},
+                after={"file": film.path.name, "sha256": film.sha256, **new.to_snippet()},
+                is_still=lambda: True,  # the file is looked at while it is sent, up to its last byte
+                write=lambda: self.youtube.upload(film, new, for_kids=for_kids, check=check),
+                is_done=lambda now: now.text == new and now.privacy == "private",
+            )
+            return self._carry_out(plan, check)
 
     @contextmanager
     def _turn(self, check: Callable[[], None]) -> Iterator[None]:
@@ -285,7 +350,10 @@ class Editor:
     def changes(self, many: int) -> list[Cutting]:
         """The changes that were made, newest first."""
         made = [str(e.fields["change"]) for e in self.ledger.made()]
-        return [c for change_id in reversed(made) if (c := self.archive.get(change_id))][:many]
+        # A new video has its id only after the upload, so that one stands in the log and not in the archive.
+        ids = {e.fields["change"]: str(e.fields["video"]) for e in self.ledger if e.event == "written"}
+        found = (c for change_id in reversed(made) if (c := self.archive.get(change_id)))
+        return [replace(c, video_id=ids.get(c.id, c.video_id)) for c in islice(found, many)]
 
     def _may_write(self) -> None:
         if not self.youtube.can_write:
@@ -313,7 +381,7 @@ class Editor:
             wish=_wish(video, new),
             before=video.text.to_snippet(),
             after=new.to_snippet(),
-            is_still=lambda now: now.text == video.text,
+            is_still=lambda: self._is_still(video, lambda now: now.text == video.text),
             write=lambda: self.youtube.write_text(video, new),
             is_done=lambda now: now.text == new,
         )
@@ -334,12 +402,16 @@ class Editor:
             wish=hashlib.sha256(f"{video.id} picture ".encode() + new.data).hexdigest(),
             before={"thumbnail": shown.about_before},
             after={"thumbnail": shown.about_after},
-            is_still=lambda now: self.youtube.picture(now) == old,
+            is_still=lambda: self._is_still(video, lambda now: self.youtube.picture(now) == old),
             write=lambda: self.youtube.write_picture(video, new.data),
             is_done=lambda now: self.youtube.picture(now) != old,  # YouTube draws its own sizes from ours
             old_picture=old,
         )
         return self._carry_out(plan, check)
+
+    def _is_still(self, video: Video, same: Callable[[Video], bool]) -> bool:
+        now = self.youtube.video(video.id)
+        return now.privacy == video.privacy and same(now)
 
     def _carry_out(self, plan: _Plan, check: Callable[[], None]) -> Done:
         """The one way: limits, question, second look, archive, writing, reading back."""
@@ -350,11 +422,14 @@ class Editor:
         if (asked := self.ledger.count_today("asked")) >= self._most * ASKS_FOR_A_CHANGE:
             raise Refused(f"the user was asked {asked} times today. That is enough for one day")
 
-        video = plan.video
-        about = {"tool": plan.tool, "video": video.id, "proof": plan.proof.fingerprint, "wish": plan.wish}
+        about = {
+            "tool": plan.tool,
+            "video": plan.video.id if plan.video else "",
+            "proof": plan.proof.fingerprint,
+            "wish": plan.wish,
+        }
         self._ask(plan.proof, about, check)
-        now = self.youtube.video(video.id)
-        if now.privacy != video.privacy or not plan.is_still(now):
+        if not plan.is_still():
             self.ledger.append("not written", **about, why="changed meanwhile")
             raise Refused(
                 "the video was changed while the question was open, so nothing was written. Read it again first"
@@ -375,13 +450,12 @@ class Editor:
             raise Refused(_no(answer))
 
     def _write(self, plan: _Plan, about: dict[str, str]) -> Done:
-        video = plan.video
-        cutting = self.archive.keep(video.id, plan.before, plan.after, plan.old_picture)
+        cutting = self.archive.keep(about["video"], plan.before, plan.after, plan.old_picture)
         about = {**about, "change": cutting.id}
         self.ledger.append("writing", **about)
         lost: NoAnswer | None = None
         try:
-            plan.write()
+            about["video"] = plan.write()
         except NoAnswer as error:  # it may have arrived all the same, so look before anything is said
             lost = error
         except YouTubeError as error:
@@ -389,33 +463,34 @@ class Editor:
             raise
         else:
             self.ledger.append("written", **about)
-            if plan.old_picture is not None:  # there is nothing to compare it with, letter by letter
-                return Done(cutting.id, video, "sent as approved")
+            if plan.video and plan.old_picture is not None:  # there is nothing to compare it with, letter by letter
+                return Done(cutting.id, plan.video, "sent as approved")
 
-        after, done = self._read_back(plan)
+        after, done = self._read_back(about["video"], plan.is_done) if about["video"] else (None, False)
         if after is not None and done:
             if lost:
                 self.ledger.append("written", **about, why=str(lost))
             return Done(cutting.id, after)
         if lost:
             self.ledger.append("perhaps written", **about, why=str(lost))
+            where = "Read the video again in a minute" if plan.video else "Look at the newest `videos` in a minute"
             raise Refused(
-                f"it is not clear whether YouTube took change {cutting.id} ({lost}). Read the video again in a minute, "
-                "tell the user, and offer to undo it"
+                f"it is not clear whether YouTube took change {cutting.id} ({lost}). {where}, tell the user, and offer "
+                "to undo it"
             ) from lost
         if after is None:
             self.ledger.append("not read back", **about)
             raise Refused(
-                f"change {cutting.id} was written, but the video could not be read afterwards. Tell the user, and read "
-                "it again in a minute"
+                f"change {cutting.id} was written, but the video {about['video']} could not be read afterwards. Tell "
+                "the user, and read it again in a minute"
             )
         self.ledger.append("not as approved", **about)
         raise Refused(
-            f"YouTube took change {cutting.id}, but the video does not read as approved. Tell the user, "
+            f"YouTube took change {cutting.id}, but the video {after.id} does not read as approved. Tell the user, "
             "show them the video as it is now, and offer to undo it"
         )
 
-    def _read_back(self, plan: _Plan) -> tuple[Video | None, bool]:
+    def _read_back(self, video_id: str, is_done: Callable[[Video], bool]) -> tuple[Video | None, bool]:
         """The video as it is after the change, and whether that is what was approved. YouTube can take a moment to
         show what it has just accepted."""
         now = None
@@ -423,8 +498,8 @@ class Editor:
             if turn:
                 self._pause(1)
             try:
-                now = self.youtube.video(plan.video.id)
-                if plan.is_done(now):
+                now = self.youtube.video(video_id)
+                if is_done(now):
                     return now, True
             except YouTubeError:
                 continue

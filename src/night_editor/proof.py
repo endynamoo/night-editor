@@ -34,6 +34,16 @@ class Picture:
     remark: str = ""
 
 
+@dataclass(frozen=True, slots=True)
+class NewVideo:
+    """A file that would become a video. Then the changes have nothing before them."""
+
+    file: str
+    about: str
+    settings: str
+    remark: str = ""
+
+
 def _short(link: str) -> str:
     """A link as it really is, cut behind its name. A name that is too long itself is cut in the middle: whose it is
     stands at its end."""
@@ -61,6 +71,7 @@ class Proof:
     changes: tuple[Change, ...] = ()
     reason: str = ""
     pictures: tuple[Picture, ...] = ()
+    video: NewVideo | None = None
 
     @property
     def fingerprint(self) -> str:
@@ -101,7 +112,8 @@ class Proof:
             fresh = (link for link in _only_in_the_first(c.after, c.before) if not is_odd(link))
             new += [f"New link in the {name}: {_short(link)}" for link in fresh]
             gone += [f"Link gone from the {name}: {_short(link)}" for link in _only_in_the_first(c.before, c.after)]
-        return (*(p.remark for p in self.pictures if p.remark), *new, *gone)
+        remarks = [p.remark for p in self.pictures] + ([self.video.remark] if self.video else [])
+        return (*filter(None, remarks), *new, *gone)
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), ensure_ascii=True)
@@ -115,4 +127,5 @@ class Proof:
             changes=tuple(Change(str(c["field"]), str(c["before"]), str(c["after"])) for c in data["changes"]),
             reason=str(data["reason"]),
             pictures=tuple(Picture(**{str(k): str(v) for k, v in p.items()}) for p in data.get("pictures", ())),
+            video=NewVideo(**{str(k): str(v) for k, v in film.items()}) if (film := data.get("video")) else None,
         )

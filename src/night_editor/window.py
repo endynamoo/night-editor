@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import base64
 import json
+import os
+import subprocess
 import sys
 import time
 import tkinter as tk
@@ -23,13 +25,13 @@ from PIL import Image
 from night_editor.look import DAY, NIGHT, Edition, dark_title_bar, sharp, system_is_dark
 from night_editor.parts import Button, Chips, Fonts
 from night_editor.picture import KINDS
-from night_editor.proof import Change, Picture, Proof
+from night_editor.proof import Change, NewVideo, Picture, Proof
 from night_editor.text import Fold, Row, Span, by_words, folded, reveal, side_by_side
 
 SLEEP_MS: Final = 1200
 LINES_LEAST: Final = 5
 LINES_MOST: Final = 24
-CHANGED: Final = ("gone line", "gone word", "new line", "new word")
+CHANGED: Final = ("gone line", "gone word", "new line", "new word", "fresh word")
 NOTES_MOST: Final = 4
 PAD: Final = 8  # above and below a long text; what stands in there is cut off
 SIDES: Final = (("Before", "gone"), ("After", "new"))
@@ -66,12 +68,17 @@ class Window:
         self._warnings(root, proof)
         body = tk.Frame(root, bg=look.paper)
         body.pack(fill="both", expand=True, padx=EDGE, pady=(2, 10))
+        if proof.video:
+            self._video(self._sheet(body, "File", grows=False), proof.video)
         for picture in proof.pictures:
             self._picture(self._sheet(body, "Picture", grows=False), picture)
         show = {"Title": self._title, "Tags": self._tags, "Spoken language": self._short}
+        if proof.video:  # nothing was there before, so there is nothing to compare
+            show = {"Title": self._new_title, "Tags": self._new_tags}
+        rest = self._new_long if proof.video else self._long
         for change in proof.changes:
-            long = change.field not in show
-            show.get(change.field, self._long)(self._sheet(body, change.field, grows=long), change)
+            sheet = self._sheet(body, change.field, grows=change.field not in show)
+            show.get(change.field, rest)(sheet, change)
 
         root.bind("<Return>", lambda _: self._refuse())
         root.bind("<Escape>", lambda _: self._refuse())
@@ -138,7 +145,8 @@ class Window:
         box.pack(fill="x", padx=EDGE, pady=(14, 0))
         self._wrapped(box, proof.question, fonts.headline).pack(fill="x")
         self._wrapped(box, reveal(proof.target), fonts.bold).pack(fill="x", pady=(3, 0))
-        self._label(box, proof.url, fonts.small, look.soft).pack(fill="x")
+        if proof.url:
+            self._label(box, proof.url, fonts.small, look.soft).pack(fill="x")
         if not proof.reason:
             return
         quote = tk.Frame(box, bg=look.paper)
@@ -196,6 +204,39 @@ class Window:
             text.grid(row=i, column=1, sticky="ew")
             text.bind("<Configure>", lambda _: self.root.after_idle(self._break_lines))
             self._headlines.append(text)
+
+    def _video(self, sheet: tk.Frame, video: NewVideo) -> None:
+        """Which file it is, and a way to look at that very one."""
+        look, fonts = self.look, self.fonts
+        play = Button(sheet, look, fonts.bold, "Play", lambda: _play(video.file), strong=False)
+        play.pack(side="right", padx=INSET, pady=10)
+        words = tk.Frame(sheet, bg=look.sheet)
+        words.pack(side="left", fill="x", expand=True, padx=INSET, pady=10)
+        self._wrapped(words, reveal(video.file), fonts.bold, "", look.sheet).pack(fill="x")
+        self._wrapped(words, video.about, fonts.text, "", look.sheet).pack(fill="x", pady=(3, 0))
+        self._wrapped(words, video.settings, fonts.small, look.soft, look.sheet).pack(fill="x", pady=(3, 0))
+
+    def _new_title(self, sheet: tk.Frame, change: Change) -> None:
+        sheet.columnconfigure(0, weight=1)
+        text = self._text(sheet, self.fonts.headline)
+        text.insert("end", reveal(change.after), ("fresh word",))
+        text.configure(state="disabled")
+        text.grid(row=0, column=0, sticky="ew")
+        text.bind("<Configure>", lambda _: self.root.after_idle(self._break_lines))
+        self._headlines.append(text)
+
+    def _new_tags(self, sheet: tk.Frame, change: Change) -> None:
+        self._tags(sheet, Change(change.field, change.after, change.after))
+
+    def _new_long(self, sheet: tk.Frame, change: Change) -> None:
+        sheet.columnconfigure(0, weight=1)
+        sheet.rowconfigure(1, weight=1)
+        text = self._text(sheet, self.fonts.text)
+        text.insert("end", reveal(change.after), ("fresh word",))
+        text.configure(state="disabled")
+        text.grid(row=1, column=0, sticky="nsew")
+        self._scroll_together(sheet, [text])
+        self._columns.append(text)
 
     def _picture(self, sheet: tk.Frame, picture: Picture) -> None:
         """Side by side, both as large as there is room, drawn from the very bytes that are kept and sent."""
@@ -440,6 +481,14 @@ def _photo(root: tk.Tk, data: str, wide: int, high: int) -> tk.PhotoImage:
     out = BytesIO()
     small.save(out, "PNG")
     return tk.PhotoImage(master=root, data=base64.b64encode(out.getvalue()))
+
+
+def _play(file: str) -> None:
+    """In the program the user plays videos with. Only MP4 and MOV get this far."""
+    if sys.platform == "win32":
+        os.startfile(file)  # noqa: S606
+    else:
+        subprocess.Popen(["/usr/bin/open" if sys.platform == "darwin" else "xdg-open", file])
 
 
 def _open() -> tk.Tk:

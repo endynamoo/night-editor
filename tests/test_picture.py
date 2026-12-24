@@ -15,6 +15,7 @@ from requests import ConnectionError as NoNet
 from night_editor import access, picture
 from night_editor.desk import Answer
 from night_editor.editor import Refused
+from night_editor.files import FileError
 from night_editor.picture import PictureError, drawn_anew, read
 from night_editor.proof import Proof
 from night_editor.youtube import NoAnswer, Reply, YouTubeError
@@ -252,14 +253,14 @@ def test_another_computer_is_not_even_asked(monkeypatch: pytest.MonkeyPatch, pat
     if os.name != "nt" and path.startswith("/\\"):
         pytest.skip("a plain file name on this system")
     monkeypatch.setattr(Path, "is_file", lambda _: pytest.fail("touched"))
-    with pytest.raises(PictureError, match="whole path"):
+    with pytest.raises(FileError, match="whole path"):
         read(path)
 
 
 def test_files_that_are_not_there_or_too_large(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    with pytest.raises(PictureError, match=r"no file x\.png"):
+    with pytest.raises(FileError, match=r"no file x\.png"):
         read(str(tmp_path / "x.png"))
-    with pytest.raises(PictureError, match="no file"):
+    with pytest.raises(FileError, match="no file"):
         read(str(tmp_path))
     monkeypatch.setattr(picture, "FILE_MOST", 10)
     (tmp_path / "x.png").write_bytes(b"x" * 11)

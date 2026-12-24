@@ -5,9 +5,11 @@ Two of them, so that a computer that only reads holds nothing that could write.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
-from collections.abc import Mapping
+import time
+from collections.abc import Callable, Mapping
 from enum import Enum
 from pathlib import Path
 from typing import Any, cast
@@ -23,6 +25,7 @@ from oauthlib.oauth2 import OAuth2Error
 from requests import RequestException
 
 from night_editor.errors import NightEditorError
+from night_editor.film import Film
 from night_editor.settings import APP
 from night_editor.youtube import NoAnswer, Reply, YouTubeError
 
@@ -133,6 +136,12 @@ def is_signed_in(permission: Permission) -> bool:
     return _kept(permission) is not None
 
 
+_PLACE = re.compile(r"https://[a-z-]{1,40}\.googleapis\.com/upload/youtube/v3/videos\?[^\s\\]+")
+_PIECE = 8 * 1024 * 1024  # a multiple of 256 KB, says YouTube
+_TRIES = 6
+_MORE = 308  # "go on"
+_TROUBLE = 500
+
 _PICTURES = re.compile(r"https://i\d{0,2}\.ytimg\.com/[^\s\\]*")
 _PICTURE_MOST = 20 * 1024 * 1024
 
@@ -224,8 +233,89 @@ class Session:
             ) from None
         except (GoogleAuthError, RequestException):
             raise NoAnswer("YouTube could not be reached") from None
+        return _reply(r)
+
+    def upload(
+        self, url: str, params: Mapping[str, str], body: Mapping[str, Any], film: Film, check: Callable[[], None]
+    ) -> Reply:
+        size = {"X-Upload-Content-Length": str(film.size), "X-Upload-Content-Type": "video/*"}
         try:
-            data = r.json()
-        except ValueError:
-            data = {}
-        return Reply(r.status_code, data if isinstance(data, dict) else {})
+            r = self._open().request(
+                "POST", url, params=dict(params), json=body, headers=size, timeout=_SECONDS, allow_redirects=False
+            )
+        except (GoogleAuthError, RequestException):
+            raise YouTubeError("YouTube could not be reached; nothing was sent") from None
+        if r.status_code != requests.codes.ok:
+            return _reply(r)
+        place = r.headers.get("Location", "")
+        if not _PLACE.fullmatch(place):  # the permission goes along with every piece
+            raise YouTubeError("YouTube named a place for the file that is not one of its own; nothing was sent")
+        changed = YouTubeError("the file is not the one any more that was shown; YouTube never got all of it")
+        seen, start = hashlib.sha256(), 0
+        try:
+            with film.path.open("rb") as file:
+                while piece := file.read(_PIECE):
+                    check()
+                    seen.update(piece)
+                    end = start + len(piece)
+                    last = end >= film.size
+                    if last and seen.hexdigest() != film.sha256:
+                        raise changed
+                    r = self._piece(place, piece, start, film.size, last=last, check=check)
+                    if last or r.status_code != _MORE:
+                        return _reply(r)
+                    start = end
+        except OSError:
+            raise YouTubeError("the file could not be read to its end; YouTube never got all of it") from None
+        raise changed
+
+    def _piece(
+        self, place: str, piece: bytes, start: int, size: int, *, last: bool, check: Callable[[], None]
+    ) -> requests.Response:
+        """One piece, and if the line breaks, what is missing of it. What is sent again comes out of the memory, not out
+        of the file: that one may have been changed since."""
+        end, at = start + len(piece), start
+        for turn in range(_TRIES):
+            try:
+                if turn:
+                    time.sleep(2 ** (turn - 1))
+                    check()
+                    r = self._put(place, b"", f"bytes */{size}")  # how far did it get?
+                    if r.status_code >= _TROUBLE:
+                        continue
+                    if r.status_code != _MORE:
+                        return r
+                    at = _received(r)
+                    if at == end and not last:
+                        return r
+                    if not start <= at <= end:
+                        raise YouTubeError("YouTube lost a part of the file; nothing is there")
+                r = self._put(place, piece[at - start :], f"bytes {at}-{end - 1}/{size}")
+            except (GoogleAuthError, RequestException):
+                continue
+            if r.status_code < _TROUBLE and (r.status_code != _MORE or (_received(r) == end and not last)):
+                return r
+        if last:
+            raise NoAnswer("the line broke at the very end of the upload")
+        raise YouTubeError("the line broke during the upload; YouTube never got all of it")
+
+    def _put(self, place: str, data: bytes, part: str) -> requests.Response:
+        headers = {"Content-Range": part}
+        r: requests.Response = self._open().request(
+            "PUT", place, data=data, headers=headers, timeout=_SECONDS, allow_redirects=False
+        )
+        return r
+
+
+def _received(r: requests.Response) -> int:
+    """How much of the file YouTube has. It says "bytes=0-99" for a hundred, and nothing for none."""
+    got = re.fullmatch(r"bytes=0-(\d+)", r.headers.get("Range", ""))
+    return int(got[1]) + 1 if got else 0
+
+
+def _reply(r: requests.Response) -> Reply:
+    try:
+        data = r.json()
+    except ValueError:
+        data = {}
+    return Reply(r.status_code, data if isinstance(data, dict) else {})

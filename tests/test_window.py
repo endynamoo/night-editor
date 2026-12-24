@@ -12,7 +12,8 @@ import pytest
 
 from night_editor.cli import DEMO
 from night_editor.look import DAY, NIGHT
-from night_editor.proof import Change, Picture, Proof
+from night_editor.parts import Button
+from night_editor.proof import Change, NewVideo, Picture, Proof
 from night_editor.window import PAD, SLEEP_MS, Window, _lines, _number, _on_screen
 from tests.fakes import jpeg
 
@@ -325,3 +326,44 @@ def test_yes_sleeps_while_a_picture_is_cut_off(
     w.root.geometry(f"{w.root.winfo_width() * 3}x1300")
     wait(w, 300)
     assert w._yes.awake
+
+
+# --- A new video ----------------------------------------------------------------------------------------------------
+
+FACTS = NewVideo(r"C:\\films\\new.mp4", "1080 \u00d7 1920, 0:13 long, 21.0 MB", "Gaming \u00b7 not made for kids")
+
+
+def test_a_new_video_shows_its_file_and_all_its_words(opened: Callable[[Proof], Window]) -> None:
+    changes = (
+        Change("Title", "", "A film"),
+        Change("Description", "", "One.\u200b\nTwo."),
+        Change("Tags", "", "vr\nsword"),
+    )
+    w = opened(Proof("Upload this video?", "It goes up as private", "", changes, "why", video=FACTS))
+    wait(w, SLEEP_MS + 200)
+    assert w._yes.awake
+    assert w._headlines[0].get("1.0", "end").strip() == "A film"
+    assert w._columns[0].get("1.0", "end").strip() == "One.\u27e8U+200B\u27e9\nTwo."
+    pieces = [i for i in w._chips[0].find_all() if str(w._chips[0].type(i)) == "text"]
+    assert [str(w._chips[0].itemcget(i, "text")) for i in pieces] == ["vr", "sword"]  # type: ignore[no-untyped-call]
+
+
+def test_a_long_new_description_has_to_be_read_to_its_end(opened: Callable[[Proof], Window]) -> None:
+    w = opened(Proof("Upload?", "T", "", (Change("Description", "", "\n".join(LINES)),), "why", video=FACTS))
+    wait(w, SLEEP_MS + 200)
+    assert not w._yes.awake
+    while float(w._columns[0].yview()[1]) < 1:
+        w._columns[0].yview_scroll(5, "units")
+        wait(w, 10)
+    wait(w, 100)
+    assert w._yes.awake
+
+
+def test_play_opens_that_very_file(opened: Callable[[Proof], Window], monkeypatch: pytest.MonkeyPatch) -> None:
+    played: list[str] = []
+    monkeypatch.setattr("night_editor.window._play", played.append)
+    w = opened(Proof("Upload?", "T", "", (Change("Title", "", "A film"),), "why", video=FACTS))
+    play = next(b for b in w._firm[0].winfo_children() if isinstance(b, Button))
+    play.press()
+    assert played == [FACTS.file]
+    assert w.said == "nobody"

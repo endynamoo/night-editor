@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import struct
 from collections.abc import Callable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass, field
@@ -11,11 +12,12 @@ from typing import Any
 from PIL import Image
 
 from night_editor.desk import Answer
+from night_editor.film import Film
 from night_editor.proof import Proof
 from night_editor.youtube import DATA, UPLOAD, NoAnswer, Reply
 
 MINE, THEIRS = "UC-mine", "UC-somebody-else"
-FILM, SECRET, FOREIGN = "aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc"
+FILM, SECRET, FOREIGN, NEW = "aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc", "ddddddddddd"
 
 
 def snippet(channel: str, title: str) -> dict[str, Any]:
@@ -34,6 +36,28 @@ def snippet(channel: str, title: str) -> dict[str, Any]:
             "maxres": {"url": "https://i.ytimg.com/maxres.jpg", "width": 1280, "height": 720},
         },
     }
+
+
+def box(name: bytes, *inside: bytes) -> bytes:
+    body = b"".join(inside)
+    return struct.pack(">I4s", len(body) + 8, name) + body
+
+
+def mp4(
+    size: tuple[int, int] = (1920, 1080),
+    seconds: int = 37,
+    *,
+    turned: bool = False,
+    more: bytes = b"",
+    kind: bytes = b"vide",
+) -> bytes:
+    """The smallest file that is an MP4: no picture in it plays, but everything a reader asks for is there."""
+    matrix = (0, 65536, 0, -65536, 0, 0, 0, 0, 1 << 30) if turned else (65536, 0, 0, 0, 65536, 0, 0, 0, 1 << 30)
+    tkhd = bytes(40) + struct.pack(">9i", *matrix) + struct.pack(">II", size[0] << 16, size[1] << 16)
+    track = box(b"trak", box(b"tkhd", tkhd), box(b"mdia", box(b"hdlr", bytes(8) + kind + bytes(12))))
+    mvhd = bytes(12) + struct.pack(">II", 1000, seconds * 1000) + bytes(80)
+    moov = box(b"moov", box(b"mvhd", mvhd), track, box(b"udta", more))
+    return box(b"ftyp", b"isom" + bytes(4)) + moov + box(b"mdat", b"the pictures" * 100)
 
 
 def jpeg(colour: str, size: tuple[int, int] = (1280, 720)) -> bytes:
@@ -65,6 +89,7 @@ class FakeYouTube:
         self.picture = self.cached = jpeg("navy")
         self.looked: list[str] = []
         self.pictures_sent: list[bytes] = []
+        self.uploads: list[tuple[bytes, dict[str, Any]]] = []
 
     def send(
         self,
@@ -98,6 +123,23 @@ class FakeYouTube:
                 return self._update(body, headers)
         columns = [{"name": "day"}, {"name": "views"}]
         return Reply(200, {"columnHeaders": columns, "rows": [["2026-12-20", 12], ["2026-12-21", 30]]})
+
+    def upload(
+        self, url: str, params: Mapping[str, str], body: Mapping[str, Any], film: Film, check: Callable[[], None]
+    ) -> Reply:
+        assert (url, params["part"]) == (UPLOAD + "videos", "snippet,status")
+        self.sent.append(("POST", url))
+        check()
+        if self.fail_with:
+            return self.fail_with
+        self.uploads.append((film.path.read_bytes(), dict(body)))
+        self.videos[NEW] = {"snippet": {"channelId": MINE, **deepcopy(body["snippet"])}, "status": dict(body["status"])}
+        self.version[NEW] = 1
+        if self.garble:
+            self.garble(self.videos[NEW]["status"])
+        if self.lose_the_answer:
+            raise NoAnswer("the line broke at the very end of the upload")
+        return Reply(200, {"id": NEW})
 
     def look(self, url: str) -> bytes | None:
         """As the real one: for a while the plain address still gives the old picture, one never asked for does not."""

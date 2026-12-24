@@ -20,7 +20,7 @@ from night_editor.editor import REASON_MOST, SWAPS_MOST, Done, Editor, Swap
 from night_editor.errors import NightEditorError
 from night_editor.ledger import LedgerBroken
 from night_editor.text import side_by_side
-from night_editor.youtube import DESCRIPTION_MOST, Video
+from night_editor.youtube import DESCRIPTION_MOST, Video, VideoText
 
 INSTRUCTIONS: Final = """\
 Night Editor works on the user's own YouTube channel. Reading is free. Every change opens a window on the user's
@@ -186,6 +186,21 @@ def build(editor: Editor, today: Callable[[], date] = date.today) -> MCPServer:
     ) -> dict[str, Any]:
         """Gives a video another picture (thumbnail), a Short too. The user sees the old and the new one and decides."""
         return _done(editor.set_picture(video_id, file, reason, from_thread.check_cancelled))
+
+    @server.tool(title="Upload a video", annotations=_CHANGE)
+    @_plain
+    def video_upload(
+        file: Annotated[str, Field(description="The whole path of an MP4 or MOV on this computer")],
+        title: str,
+        reason: Reason,
+        description: str = "",
+        tags: Annotated[list[str] | None, Field(description="Single words or short phrases")] = None,
+        made_for_kids: bool = False,
+    ) -> dict[str, Any]:
+        """Uploads a file as a new video. It is always private: nobody but the user can see it. The user sees the file,
+        title, description and tags first and decides. A large file takes minutes."""
+        text = VideoText(title, description, tuple(tags or ()))
+        return _done(editor.upload(file, text, reason, from_thread.check_cancelled, for_kids=made_for_kids))
 
     @server.tool(title="Changes so far", annotations=_READ)
     @_plain

@@ -8,12 +8,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from io import BytesIO
-from pathlib import Path
 from typing import Final
 
 from PIL import Image, ImageOps
 
-from night_editor.errors import NightEditorError
+from night_editor.files import FileError, local
 
 KINDS: Final = ("PNG", "JPEG", "WEBP")
 FILE_MOST: Final = 50 * 1024 * 1024
@@ -25,7 +24,7 @@ _WIDE: Final = 16 / 9
 _CLOSE: Final = 0.02
 
 
-class PictureError(NightEditorError):
+class PictureError(FileError):
     """No picture that can be used. The text tells the model why."""
 
 
@@ -44,14 +43,8 @@ class Shot:
 
 
 def read(file: str) -> bytes:
-    """Only a file on this computer. Whoever opens one on another computer tells it who they are, on Windows with a hash
-    of their password."""
-    path = Path(file)
-    if not path.is_absolute() or file.startswith("//") or path.drive.startswith("\\\\"):
-        raise PictureError("`file` has to be the whole path of a picture on this computer")
+    path = local(file)
     try:
-        if not path.is_file():
-            raise PictureError(f"there is no file {path.name} there")
         with path.open("rb") as opened:
             raw = opened.read(FILE_MOST + 1)
     except OSError:
