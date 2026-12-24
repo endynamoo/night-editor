@@ -34,13 +34,13 @@ class Fonts:
 
 
 class Chips(tk.Canvas):
-    """The tags: what stays, what goes, what comes, as many on a line as fit."""
+    """The tags as they would be, in their order, and then those that go. As many on a line as fit."""
 
     def __init__(self, parent: tk.Misc, look: Edition, font: tkfont.Font, before: list[str], after: list[str]) -> None:
         super().__init__(parent, bg=look.sheet, highlightthickness=0, height=10)
         self._look, self._font = look, font
-        self._tags = [(t, "same" if t in after else "gone") for t in before]
-        self._tags += [(t, "new") for t in after if t not in before]
+        self._tags = [(t, "same" if t in before else "new") for t in after]
+        self._tags += [(t, "gone") for t in before if t not in after]
 
     def draw(self, width: int) -> None:
         """Never past the right edge: a tag that is wider than the line is broken into as many as it needs."""

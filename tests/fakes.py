@@ -9,7 +9,7 @@ from typing import Any
 
 from night_editor.desk import Answer
 from night_editor.proof import Proof
-from night_editor.youtube import DATA, Reply, YouTubeError
+from night_editor.youtube import DATA, NoAnswer, Reply
 
 MINE, THEIRS = "UC-mine", "UC-somebody-else"
 FILM, SECRET, FOREIGN = "aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc"
@@ -47,6 +47,7 @@ class FakeYouTube:
         self.garble: Callable[[dict[str, Any]], None] | None = None
         self.before_write: dict[str, Any] | None = None
         self.lose_the_answer = False
+        self.deaf = 0  # so many reads after a write get no answer
         self.late = 0  # so many reads after a write still get the old state
 
     def send(
@@ -66,6 +67,9 @@ class FakeYouTube:
             case ("GET", "playlistItems"):
                 mine = [i for i, v in self.videos.items() if v["snippet"]["channelId"] == MINE]
                 return Reply(200, {"items": [{"contentDetails": {"videoId": i}} for i in mine]})
+            case ("GET", "videos") if self.writes and self.deaf:
+                self.deaf -= 1
+                raise NoAnswer("YouTube could not be reached")
             case ("GET", "videos"):
                 return Reply(200, {"items": [self._item(i) for i in params["id"].split(",") if i in self.videos]})
             case ("GET", "commentThreads"):
@@ -93,7 +97,7 @@ class FakeYouTube:
         self.videos[video_id]["snippet"] = {**old, **new}
         self.version[video_id] += 1
         if self.lose_the_answer:
-            raise YouTubeError("YouTube could not be reached")
+            raise NoAnswer("YouTube could not be reached")
         return Reply(200, self._item(video_id))
 
     def somebody_else_edits(self, video_id: str, **words: Any) -> None:

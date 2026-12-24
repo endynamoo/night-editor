@@ -99,7 +99,7 @@ def _status() -> int:
         print(f"  {permission.value:<8} {'allowed' if is_signed_in(permission) else 'not allowed'}")
     print(f"  limits   {settings.changes_a_day} changes a day, {settings.answer_seconds} seconds to answer")
     print(f"           (yours to change: {places.config})")
-    print(f"  today    {Ledger(places.ledger).count_today('written')} changed")
+    print(f"  today    {Ledger(places.ledger).made_today()} changed")
     print(f"  log      {places.ledger}")
     return 0
 

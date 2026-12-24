@@ -5,12 +5,13 @@
 1. **No change without a yes.** A yes is a press on "Yes" in the window, for this proof and this question. A crash, a timeout, a missing screen
    or an answer that does not fit is a no.
 2. **What was shown is what is sent.** The window and the request are made from the same object, and a change that could not be shown is refused.
-   Characters nobody can see and long gaps are written out. "Yes" does not work before every change was on the screen, whole.
+   Hidden characters we know of and long gaps are written out. "Yes" does not work before every change was on the screen, whole.
 3. **Only your channel, and never a deletion.** All requests go through one list (`_READS`, `_READS_WITH_WRITE`, `_WRITES` in `youtube.py`).
-4. **No permission leaves the server.** Not in a tool's answer, not in an error, not in the log.
+4. **No permission leaves the server.** Not in a tool's answer, not in an error, not in the log. After `night-editor logout` a running server cannot use
+   it any more either.
 5. **No setting turns the question off.** The settings file knows two numbers, and refuses to start with anything else in it.
-6. **No nagging.** One question at a time, for all sessions together. What you said no to is not asked again on the same day, however it is explained,
-   and the questions of a day have a limit.
+6. **No nagging.** One question at a time, for all sessions together. The words you said no to are not asked again on the same day, however they are
+   explained. With other words they can be, and so the questions of a day have a limit.
 
 If you find a way round one of these, please report it.
 
@@ -26,7 +27,12 @@ If you find a way round one of these, please report it.
   Editor itself has no code for it.
 - **Against somebody who rewrites the log.** Each line carries the hash of the one before. That finds accidents and careless edits. Who can write the
   file can also compute the whole chain anew, or cut it off. If you need more, keep the last hash that `night-editor log` prints somewhere else.
-- **Against every link.** New web addresses, e-mail addresses and @names are called out, with an alarm for names that can deceive. Hashtags are not.
+- **Against every hidden character.** What is drawn is up to the font. We write out what Unicode calls invisible, what Windows' own font draws as nothing (we
+  looked at 30,000 characters), and accents piled on one letter. Another font can have other gaps. The changed words are coloured in any case.
+- **Against letters that look alike.** A Cyrillic "а" in a word is coloured like any change, but only in a link's name does it raise an alarm.
+- **Against every link.** Most new web addresses, e-mail addresses and @names are called out. The alarm is for names with other than Latin letters, names in
+  code or in numbers, and an @ in front of the real one. `youtube.com.evil.example` is called out like any new link, without an alarm. Hashtags are not.
+- **For more than the words.** Undo brings back title, description and tags. A spoken language that YouTube had to be told stays.
 - **Against a tired yes.** It can make you look. It cannot make you read.
 
 ## Moving the line
@@ -41,13 +47,16 @@ In Claude Code, deny the ways round it in `~/.claude/settings.json`:
       "Bash(*keyring*)",
       "PowerShell(*night-editor login*)",
       "PowerShell(*keyring*)",
-      "Read(**/client_secret*.json)",
-      "Read(**/night-editor/**)",
-      "Edit(**/night-editor/**)"
+      "Read(~/**/client_secret*.json)",
+      "Read(~/AppData/Local/night-editor/**)",
+      "Edit(~/AppData/Local/night-editor/**)"
     ]
   }
 }
 ```
+
+The folder is the one `night-editor status` names; this is the one on Windows. On macOS it is `~/Library/Application Support/night-editor`, on Linux
+`~/.local/share/night-editor` and `~/.config/night-editor`. The `~/` matters: a rule without it only holds in the folder Claude Code was started in.
 
 These rules look at the text of a command. They stop the obvious ways, not a determined one. For more, run your AI under another user account or in
 a container, and Night Editor under yours.
@@ -69,8 +78,13 @@ while it was written: take that one line out. Otherwise find out who wrote in it
 
 ## Reviews
 
-The first version was reviewed before it was published, by an AI that got the code and not the author's opinion of it. It found nine holes, among them a
-way to answer "Yes" without a window. They are closed, and each attack is a test now (`grep -rn "review" tests`).
+The first version was reviewed twice before it was published, both times by an AI that had not written it.
+
+- The first review found nine holes, among them a way to answer "Yes" without a window.
+- The second attacked those fixes and looked for more. It found no way to change a video without a "Yes", and none to a permission. But text could still be
+  hidden, an alarm could carry the attacker's own words, one call could hold up all sessions, and a change could be logged as not made although it was.
+
+All of it is closed, and the attacks are tests now (`grep -rn "review" tests`).
 
 ## Reporting
 

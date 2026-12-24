@@ -1,8 +1,8 @@
 """The window that asks. A program of its own: it gets a proof on its input and answers on its output.
 
 - "No" is what is chosen, and Return, Escape, closing the window and waiting too long all mean No.
-- "Yes" sleeps for a moment first: a window that jumps up under a click or a keystroke is not an answer.
-- And it sleeps until every change has been on the screen: nobody says yes to what they could not see.
+- For a moment nothing is an answer: a window that jumps up under a click or a keystroke was not read yet.
+- "Yes" sleeps until every change has been on the screen: nobody says yes to what they could not see.
 - Nothing here can change a video. It only says what the person did.
 """
 
@@ -26,7 +26,7 @@ LINES_LEAST: Final = 5
 LINES_MOST: Final = 24
 CHANGED: Final = ("gone line", "gone word", "new line", "new word")
 NOTES_MOST: Final = 4
-STEP: Final = 20  # so many characters apart, a changed text is looked for on the screen
+PAD: Final = 8  # above and below a long text; what stands in there is cut off
 SIDES: Final = (("Before", "gone"), ("After", "new"))
 EDGE: Final = 28
 INSET: Final = 14
@@ -47,9 +47,10 @@ class Window:
         self._columns: list[tk.Text] = []
         self._chips: list[Chips] = []
         self._firm: list[tk.Frame] = []  # sheets that cannot scroll, so they have to be there whole
-        # Places of changes that were not on the screen yet. None: not looked for yet, which is not the same as none.
-        self._unseen: set[tuple[int, str]] | None = None
-        self._slept = self._seen_all = False
+        # For each column the changed characters that were not on the screen yet, by their number. None: not looked for
+        # yet, which is not the same as none.
+        self._unseen: list[set[int]] | None = None
+        self._slept = self._seen_all = self._looking = False
         self._width = 0
 
         self._foot(root)  # first, so that a small screen never cuts it off
@@ -63,9 +64,9 @@ class Window:
             long = change.field not in show
             show.get(change.field, self._long)(self._sheet(body, change.field, grows=long), change)
 
-        root.bind("<Return>", lambda _: self._answer("no"))
-        root.bind("<Escape>", lambda _: self._answer("no"))
-        root.protocol("WM_DELETE_WINDOW", lambda: self._answer("no"))
+        root.bind("<Return>", lambda _: self._refuse())
+        root.bind("<Escape>", lambda _: self._refuse())
+        root.protocol("WM_DELETE_WINDOW", self._refuse)
         self._place(root)
         self._note_changes()
         root.bind("<Configure>", self._resized)
@@ -91,7 +92,7 @@ class Window:
         look = self.look
         text = tk.Text(parent, width=40, height=1, wrap="word", font=font, takefocus=0, cursor="arrow")
         text.configure(bg=look.sheet, fg=look.ink, relief="flat", highlightthickness=0)
-        text.configure(padx=14, pady=8, spacing1=1, spacing3=1)
+        text.configure(padx=14, pady=PAD, spacing1=1, spacing3=1)
         text.tag_configure("gone line", background=look.gone_line)
         text.tag_configure("new line", background=look.new_line)
         text.tag_configure("gone word", background=look.gone_word)
@@ -152,7 +153,7 @@ class Window:
         lines.pack(side="left", fill="x", expand=True, padx=10, pady=7)
         more = [f"and {len(notes) - NOTES_MOST} more links, marked below"] if len(notes) > NOTES_MOST else []
         for i, text in enumerate([*alarms, *notes[:NOTES_MOST], *more]):
-            said = f"\u25b2 {text}" if i < len(alarms) else reveal(text)
+            said = f"\u25b2 {text}" if i < len(alarms) else text
             self._wrapped(lines, said, self.fonts.bold, look.alert, look.alert_sheet).pack(fill="x")
         self._firm.append(box)
 
@@ -268,17 +269,14 @@ class Window:
 
     def _note_changes(self) -> None:
         """Where the columns have changes. They count as unseen until they stood on the screen."""
-        places_of: set[tuple[int, str]] = set()
-        for i, text in enumerate(self._columns):
+        self._unseen = []
+        for text in self._columns:
+            changed: set[int] = set()
             for tag in CHANGED:
-                places = [str(p) for p in text.tag_ranges(tag)]
+                places = [_number(text, str(p)) for p in text.tag_ranges(tag)]
                 for start, end in zip(places[::2], places[1::2], strict=True):
-                    many = text.count(start, end, "chars")
-                    length = int(many[0] if isinstance(many, tuple) else many or 0)
-                    # A line can be longer than the window is high: every piece of it has to have been there.
-                    places_of |= {(i, text.index(f"{start} +{n}c")) for n in range(0, length, STEP)}
-                    places_of.add((i, text.index(f"{end} -1c")))
-        self._unseen = places_of
+                    changed.update(range(start, end))
+            self._unseen.append(changed)
         self._look_around()
 
     def _resized(self, event: tk.Event[tk.Misc]) -> None:
@@ -296,27 +294,21 @@ class Window:
         self.root.after_idle(self._look_around)
 
     def _look_around(self) -> None:
-        if self._unseen is None or not self.root.winfo_viewable():
+        if self._unseen is None or self._looking or not self.root.winfo_viewable():
             return
+        self._looking = True  # the next line can lead back here
+        self.root.update_idletasks()  # until then, parts can still have the size they had before
+        self._looking = False
         foot = self._foot_line.winfo_rooty()
-        self._unseen = {(i, at) for i, at in self._unseen if not self._is_on_screen(self._columns[i], at, foot)}
+        for text, unseen in zip(self._columns, self._unseen, strict=True):
+            unseen.difference_update(_on_screen(text, foot))
         whole = all(_is_whole(s, foot) for s in self._firm)
         room = whole and all(c.winfo_viewable() for c in self._columns)
-        self._seen_all = self._seen_all or (whole and not self._unseen)
+        self._seen_all = self._seen_all or (whole and not any(self._unseen))
         self._hint = (
             "" if self._seen_all else "Scroll to see every change first" if room else "Make the window larger first"
         )
         self._yes.awake = self._slept and self._seen_all
-
-    @staticmethod
-    def _is_on_screen(text: tk.Text, at: str, foot: int) -> bool:
-        """Whether the line at `at` stands there whole. A text that is not on the screen answers with its old size,
-        so that is asked first."""
-        line = text.dlineinfo(at) if text.winfo_viewable() else None
-        if line is None:
-            return False
-        top, height = line[1], line[3]
-        return top >= 0 and top + height <= text.winfo_height() and text.winfo_rooty() + top + height <= foot
 
     # --- The answer --------------------------------------------------------------------------------------------------
 
@@ -333,8 +325,13 @@ class Window:
         self._yes = Button(foot, look, bold, "Yes", lambda: self._answer("yes"), strong=False)
         self._yes.awake = False
         self._yes.pack(side="right")
-        self._no = Button(foot, look, bold, "No", lambda: self._answer("no"), strong=True)
+        self._no = Button(foot, look, bold, "No", self._refuse, strong=True)
         self._no.pack(side="right", padx=(0, 12))
+
+    def _refuse(self) -> None:
+        """A No lasts for the day, so one that was typed into another window a moment ago does not count."""
+        if self._slept:
+            self._answer("no")
 
     def _wake(self) -> None:
         self._slept = True
@@ -422,6 +419,29 @@ def _pixels(text: tk.Text) -> int:
     text.update_idletasks()
     n = text.count("1.0", "end", "update", "ypixels")
     return int(n[0] if isinstance(n, tuple) else n or 1)
+
+
+def _number(text: tk.Text, at: str) -> int:
+    """How many characters stand before a place."""
+    n = text.count("1.0", at, "chars")
+    return int(n[0] if isinstance(n, tuple) else n or 0)
+
+
+def _on_screen(text: tk.Text, foot: int) -> range:
+    """The characters whose lines stand on the screen, whole and above the foot. Lines as they are broken here."""
+    if not text.winfo_viewable():  # it would answer with its old size
+        return range(0)
+    low = min(text.winfo_height(), foot - text.winfo_rooty()) - PAD
+    first = at = text.index("@0,0 display linestart")
+    while (line := text.dlineinfo(at)) and line[1] + line[3] <= low:
+        after = text.index(f"{at} +1 display lines display linestart")
+        if text.compare(after, "<=", at):  # that was the last one
+            at = "end"
+            break
+        if line[1] < PAD:
+            first = after
+        at = after
+    return range(_number(text, first), _number(text, at))
 
 
 def _is_whole(part: tk.Frame, foot: int) -> bool:

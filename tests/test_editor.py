@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 
@@ -13,9 +15,9 @@ from night_editor.archive import Archive
 from night_editor.desk import Answer
 from night_editor.editor import Editor, Refused, Swap, make_proof
 from night_editor.ledger import Ledger
-from night_editor.youtube import Reply, Video, VideoText, YouTube, YouTubeError
+from night_editor.youtube import ChangedMeanwhile, Reply, Video, VideoText, YouTube, YouTubeError
 from tests.conftest import Office
-from tests.fakes import FILM, FOREIGN, FakeDesk, FakeYouTube, nobody_leaves
+from tests.fakes import FILM, FOREIGN, SECRET, FakeDesk, FakeYouTube, nobody_leaves
 
 
 def test_a_yes_changes_the_title_and_nothing_else(office: Office) -> None:
@@ -80,7 +82,7 @@ def test_a_change_in_the_very_last_moment_is_caught_by_youtube(office: Office) -
         return keep(*args)  # type: ignore[arg-type]
 
     archive.keep = slow_disk  # type: ignore[assignment, method-assign]
-    with pytest.raises(Refused, match="somebody else"):
+    with pytest.raises(ChangedMeanwhile, match="somebody else"):
         office.editor.edit_video(FILM, "why", nobody_leaves, title="New")
     assert office.site.writes == []
 
@@ -277,7 +279,7 @@ def test_a_change_that_looks_like_none_is_never_asked() -> None:
         )
 
 
-@pytest.mark.parametrize("reason", ["a\u200bb", "one\ntwo", "\u202etxt"])
+@pytest.mark.parametrize("reason", ["a\u200bb", "one\ntwo", "\u202etxt", "a" + "\t" * 250])
 def test_the_reason_is_plain(office: Office, reason: str) -> None:
     with pytest.raises(Refused, match="one plain sentence"):
         office.editor.edit_video(FILM, reason, nobody_leaves, title="New")
@@ -326,7 +328,7 @@ def test_a_lost_answer_does_not_make_a_change_unmade(office: Office) -> None:
     done = office.editor.edit_video(FILM, "why", nobody_leaves, title="New")
     assert done.video.text.title == "New"
     assert office.events[-1] == "written"
-    assert office.ledger.count_today("written") == 1
+    assert office.ledger.made_today() == 1
 
 
 def test_only_changes_that_were_made_are_listed_and_undone(office: Office) -> None:
@@ -336,6 +338,127 @@ def test_only_changes_that_were_made_are_listed_and_undone(office: Office) -> No
     with pytest.raises(YouTubeError):
         office.editor.edit_video(FILM, "why", nobody_leaves, title="Never")
     assert [c.id for c in office.editor.changes(9)] == [done.change_id]
+
+
+# --- What a second review broke (2026-12-24) -------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("late", [1, 9])
+def test_a_lost_answer_and_an_old_picture_do_not_make_a_change_unmade(office: Office, late: int) -> None:
+    """YouTube took the change, its answer got lost, and it still shows the old text for a while."""
+    office.desk.answer = Answer.YES
+    office.desk.meanwhile = lambda: setattr(office.site, "late", late)
+    office.site.lose_the_answer = True
+    if late == 1:
+        assert office.editor.edit_video(FILM, "why", nobody_leaves, title="New").video.text.title == "New"
+    else:
+        with pytest.raises(Refused, match="not clear whether YouTube took"):
+            office.editor.edit_video(FILM, "why", nobody_leaves, title="New")
+        assert office.events[-1] == "perhaps written"
+    assert office.ledger.made_today() == 1
+    assert len(office.editor.changes(9)) == 1
+
+
+@pytest.mark.parametrize(("status", "end", "made"), [(400, "not written", 0), (503, "perhaps written", 1)])
+def test_a_refusal_is_sure_and_trouble_at_youtube_is_not(office: Office, status: int, end: str, made: int) -> None:
+    office.desk.answer = Answer.YES
+    office.site.fail_with = Reply(status, {})
+    with pytest.raises((Refused, YouTubeError)):
+        office.editor.edit_video(FILM, "why", nobody_leaves, title="New")
+    assert office.events[-1] == end
+    assert office.ledger.made_today() == made
+
+
+def test_a_change_that_cannot_be_read_back_is_said_to_be_made(office: Office) -> None:
+    office.desk.answer = Answer.YES
+    office.site.deaf = 1
+    assert office.editor.edit_video(FILM, "why", nobody_leaves, title="New").video.text.title == "New"
+    office.site.deaf = 99
+    office.site.writes.clear()  # the reads before the next change are answered
+    with pytest.raises(Refused, match="was written, but"):
+        office.editor.edit_video(FILM, "why", nobody_leaves, title="Newer")
+    assert office.events[-2:] == ["written", "not read back"]
+
+
+def test_a_change_without_an_end_counts_and_can_be_undone(office: Office) -> None:
+    """The computer went off after the change was sent."""
+
+    class Off(BaseException): ...
+
+    def off(_: object) -> None:
+        raise Off
+
+    office.desk.answer = Answer.YES
+    office.site.garble = off
+    with pytest.raises(Off):
+        office.editor.edit_video(FILM, "why", nobody_leaves, title="New")
+    assert office.events[-1] == "writing"
+    assert office.ledger.made_today() == 1
+    assert [c.after["title"] for c in office.editor.changes(9)] == ["New"]
+
+
+def test_a_video_that_became_public_meanwhile_is_left_alone(office: Office) -> None:
+    office.desk.answer = Answer.YES
+    office.desk.meanwhile = lambda: office.site.videos[SECRET]["status"].update(privacyStatus="public")
+    with pytest.raises(Refused, match="while the question was open"):
+        office.editor.edit_video(SECRET, "why", nobody_leaves, title="New")
+    assert office.site.writes == []
+
+
+def test_endless_places_do_not_hold_up_the_others(office: Office, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("night_editor.editor.WAIT_FOR_A_TURN", 1)
+    began = time.monotonic()
+    for swaps in ((Swap("a", "ab" * 9000),), (Swap("a", "b"),) * 51, (Swap("", "b"),)):
+        with (
+            office.editor._turn(nobody_leaves),
+            pytest.raises(Refused, match=r"at the most|empty"),
+        ):  # refused before it waits
+            office.editor.edit_video(FILM, "why", nobody_leaves, swaps=swaps)
+    office.site.videos[FILM]["snippet"]["description"] = "\n".join(["ab" * 150] * 16)
+    with pytest.raises(Refused, match="0 times"):
+        office.editor.edit_video(FILM, "why", nobody_leaves, swaps=(Swap("ba" * 2400 + "x", "b"),))
+    office.site.videos[FILM]["snippet"]["description"] = "a b c"
+    with pytest.raises(Refused, match="far too long"):
+        office.editor.edit_video(FILM, "why", nobody_leaves, swaps=tuple(Swap(c, "x" * 5000) for c in "abc"))
+    assert time.monotonic() - began < 5
+    assert office.desk.asked == []
+
+
+def test_a_space_more_is_the_same_question(office: Office) -> None:
+    for i in range(1, 9):
+        space, lines = " " * i, "\n" * (1 + i)
+        with pytest.raises(Refused):
+            office.editor.edit_video(
+                FILM, "why", nobody_leaves, title=f"New{space}film{space}", description=f"One.{space}{lines}Two."
+            )
+    assert len(office.desk.asked) == 1
+    with pytest.raises(Refused):  # but one line instead of two is something a user may have asked for
+        office.editor.edit_video(FILM, "why", nobody_leaves, title="New film", description="One. Two.")
+    assert len(office.desk.asked) == 2
+
+
+def test_waiting_calls_leave_room_for_reading(office: Office) -> None:
+    go = threading.Event()
+
+    def hold() -> None:
+        go.wait(20)
+
+    office.desk.meanwhile = hold
+
+    def ask(_: int) -> str:
+        with pytest.raises(Refused) as said:
+            office.editor.edit_video(FILM, "why", nobody_leaves, title="New")
+        return str(said.value)
+
+    with ThreadPoolExecutor(30) as many:
+        calls = [many.submit(ask, i) for i in range(30)]
+        end = time.monotonic() + 15
+        while sum(c.done() for c in calls) < 22 and time.monotonic() < end:
+            time.sleep(0.01)
+        turned_away = [c.result() for c in calls if c.done()]
+        go.set()
+    assert len(turned_away) == 22
+    assert all("waiting already" in said for said in turned_away)
 
 
 def test_a_long_reason_is_cut() -> None:

@@ -29,7 +29,7 @@ def test_setup_says_what_to_do(capsys: pytest.CaptureFixture[str]) -> None:
 def test_login_without_a_file_says_what_is_missing(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    store = type("Empty", (), {"get_password": lambda *_: None})()
+    store = type("Empty", (), {"__module__": "keyring.backends.macOS", "get_password": lambda *_: None})()
     monkeypatch.setattr("keyring.get_keyring", lambda: store)
     assert cli.main(["login"]) == 2
     assert "night-editor setup" in capsys.readouterr().err

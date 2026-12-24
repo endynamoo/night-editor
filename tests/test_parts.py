@@ -25,7 +25,8 @@ from tests.fakes import FILM, FakeYouTube
 @pytest.mark.parametrize(
     ("text", "shown"),
     [
-        ("plain\tand\nsimple, äöü 漢字 🎮", None),
+        ("plain and\nsimple, äöü 漢字 🎮", None),
+        ("a\ttab", "a⟨U+0009⟩tab"),
         ("a family 👩‍👩‍👧 and a flag 🏳️‍🌈", None),
         ("abc\u202edcba", "abc⟨U+202E⟩dcba"),
         ("zero\u200bwidth", "zero⟨U+200B⟩width"),
@@ -73,7 +74,9 @@ def test_a_long_gap_is_counted() -> None:
     assert reveal("no talking" + " " * 300 + "free coins") == "no talking\u27e8300 spaces\u27e9free coins"
 
 
-sly = st.text(st.sampled_from("ab \u27e8\u27e9U+20B\u200b\ufe0f\u2764\u200d4spaces"), max_size=30)
+sly = st.text(
+    st.sampled_from("ab \u3000\t\u27e8\u27e9U+20B\u200b\ufe0f\u2764\u200d\u0323\u0e31\u1cf74 widespaces"), max_size=30
+)
 
 
 @given(sly, sly)
@@ -191,13 +194,125 @@ def test_a_long_link_is_cut_behind_its_name() -> None:
 
 
 def test_tags_in_another_order_are_said() -> None:
-    assert Proof("?", "t", "u", (Change("Tags", "a\nb", "b\na"),)).alarms == ("The same tags in another order",)
+    assert Proof("?", "t", "u", (Change("Tags", "a\nb", "b\na"),)).alarms == (
+        "The tags that stay are in another order",
+    )
 
 
 def test_a_proof_survives_the_way_to_the_window() -> None:
     proof = Proof("Really?", 'T "x"', "https://y", (Change("Title", "ä\u202e", "😀\n"),), "because")
     assert Proof.from_mapping(json.loads(proof.to_json())) == proof
     assert Proof.from_mapping(json.loads(proof.to_json())).fingerprint == proof.fingerprint
+
+
+# --- What a second review broke (2026-12-24) -------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "char", ["\u1cf7", "\u1ce1", "\u239b", "\u23ac", "\u20e8", "\ufffc", "\U0001d159", "\U00016fe4", "\t"]
+)
+def test_what_common_fonts_draw_as_nothing_counts_as_hidden(char: str) -> None:
+    assert hidden_characters(f"a{char}b") == 1
+
+
+def test_a_pile_of_marks_is_not_two_small_accents() -> None:
+    assert hidden_characters("o" + "\u0323\u0325" * 64) == 126
+    assert hidden_characters("o" + "".join(chr(0x300 + i) for i in range(30))) == 26
+    assert hidden_characters("a\u0e31") == 1, "a mark of another script than its letter"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "e\u0301 Vie\u0323\u0302t",
+        "\u0e17\u0e35\u0e48\u0e19\u0e35\u0e48",
+        "\u0939\u093f\u0928\u094d\u0926\u0940",
+        "\u05e9\u05b8\u05c1\u05dc\u05d5\u05b9\u05dd",
+    ],
+)
+def test_the_marks_of_living_scripts_are_not_hidden(text: str) -> None:
+    assert hidden_characters(text) == 0
+
+
+def test_bits_behind_plain_signs_are_not_emoji() -> None:
+    assert hidden_characters("+\ufe0f+ =\ufe0f |\ufe0f +\u200d+") == 4
+    assert hidden_characters("\u2139\ufe0f \u203c\ufe0f \u2194\ufe0f \U0001f642\u200d\u2194\ufe0f \u25fc\ufe0f") == 0
+
+
+def test_a_text_may_begin_with_a_mark() -> None:
+    assert reveal("\u0301a") == "\u0301a"
+    assert reveal("\u0e31a") == "\u27e8U+0E31\u27e9a"
+
+
+def test_gaps_of_wide_spaces_are_counted_as_well() -> None:
+    assert reveal("a" + "\u3000" * 250 + "b") == "a\u27e8250 wide spaces\u27e9b"
+    assert reveal("a   \u3000b") == "a\u27e83 spaces\u27e9\u27e81 wide space\u27e9b"
+
+
+@pytest.mark.parametrize(
+    "sly", ["https://evil.example\u2800\u2800(your own channel)", "https://evil.example\u202e/moc.ebutuoy"]
+)
+def test_an_alarm_does_not_repeat_what_deceives(sly: str) -> None:
+    alarms = Proof("?", "t", "u", (Change("Description", "", sly),)).alarms
+    assert hidden_characters("".join(alarms)) == 0
+    assert any("\u27e8U+2" in a and "evil.example" in a for a in alarms)
+
+
+def test_the_end_of_a_long_name_is_never_cut_off() -> None:
+    link = "https://www.youtube.com.watch." + "a" * 200 + ".evil-shop.com/" + "b" * 200
+    (note,) = Proof("?", "t", "u", (Change("Description", "", link),)).notes
+    assert "evil-shop.com" in note
+    assert len(note) < 200
+
+
+@pytest.mark.parametrize(
+    ("text", "found"),
+    [
+        ("@@evil.com", ("@evil.com",)),
+        (".@evilchannel", ("@evilchannel",)),
+        ("https://bit.ly/abc'def", ("https://bit.ly/abc'def",)),
+        ("'https://bit.ly/abc'", ("https://bit.ly/abc",)),
+        ("https://mine.example/x,https://evil.example", ("https://mine.example/x", "https://evil.example")),
+        ("mine.example/x,https://evil.example", ("mine.example/x", "https://evil.example")),
+    ],
+)
+def test_links_that_were_overlooked(text: str, found: tuple[str, ...]) -> None:
+    assert links(text) == found
+
+
+def test_real_links_come_before_what_only_looks_like_one() -> None:
+    odd = Proof(
+        "?", "t", "u", (Change("Description", "", "caf\u00e9.Next z\u00fc.De \u00fc.Ab https://xn--ppl-pla.example"),)
+    )
+    assert "https://xn--ppl-pla.example" in odd.alarms[0]
+    assert odd.alarms[-1] == "And 1 more new links like that"
+    plain = Proof(
+        "?", "t", "u", (Change("Description", "gone.example", "a.txt b.txt c.txt d.txt https://evil.example"),)
+    )
+    assert plain.notes[0].endswith("https://evil.example")
+    assert plain.notes[-1].startswith("Link gone")
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "said"),
+    [
+        ("vr\ntrain\ntokyo", "tokyo\ntrain\nvr\nquiet", "in another order"),
+        ("a\na\nb", "a\nb", "less often"),
+    ],
+)
+def test_tags_that_only_move_are_said_beside_a_new_one(before: str, after: str, said: str) -> None:
+    (alarm,) = Proof("?", "t", "u", (Change("Tags", before, after),)).alarms
+    assert said in alarm
+
+
+@pytest.mark.parametrize("old", ["a" * 5000, "a." * 2500, "a@" * 2500, "ab-" * 1600, "https" * 1000])
+def test_alarms_do_not_take_minutes(old: str) -> None:
+    new = " ".join(f"b{i}.ru" for i in range(700))
+    began = time.monotonic()
+    proof = Proof("?", "t", "u", (Change("Description", old, new), Change("Title", new, old)))
+    assert proof.notes
+    assert len(proof.alarms) < 9
+    assert time.monotonic() - began < 5
 
 
 # --- The ledger -----------------------------------------------------------------------------------------------------

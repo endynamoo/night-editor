@@ -5,6 +5,8 @@ from __future__ import annotations
 import difflib
 import hashlib
 import json
+import re
+import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -19,13 +21,15 @@ from night_editor.errors import NightEditorError
 from night_editor.ledger import Ledger
 from night_editor.proof import Change, Proof
 from night_editor.text import hidden_characters
-from night_editor.youtube import ChangedMeanwhile, Video, VideoText, YouTube, YouTubeError
+from night_editor.youtube import DESCRIPTION_MOST, NoAnswer, Video, VideoText, YouTube, YouTubeError
 
 REASON_MOST = 300
 READ_BACK_TRIES = 4
 MANY = 10_000
-WRITTEN = ("written", "perhaps written")
+ALIKE = 0.8  # with less in common, a line is not one that was meant
+SWAPS_MOST = 50
 WAIT_FOR_A_TURN = 600  # seconds, while another question is open
+WAITING_MOST = 8  # so many calls at once; more would leave no thread for reading
 ASKS_FOR_A_CHANGE = 2  # so many questions for each change a day allows: nobody is asked until they are tired
 
 _READ_ONLY = (
@@ -34,7 +38,7 @@ _READ_ONLY = (
 
 
 class Refused(NightEditorError):
-    """The change was not made. The text tells the model why, and whether asking again makes sense."""
+    """The change was not made, or not for sure. The text tells the model why, and what to do next."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,16 +56,32 @@ class Done:
     state: Literal["as approved"] = "as approved"
 
 
+def _closest(line: str, text: str) -> str:
+    """For somebody who mistyped a line: the one with the most letters in common. Finding the truly closest would take
+    minutes with a text made for it."""
+    alike = {x: difflib.SequenceMatcher(None, line, x, autojunk=False).quick_ratio() for x in set(text.split("\n"))}
+    best = max(alike, key=lambda x: alike[x])
+    return best if alike[best] >= ALIKE else ""
+
+
 def swapped(text: str, swaps: tuple[Swap, ...]) -> str:
     for swap in swaps:
-        if not swap.find:
-            raise Refused("`find` is empty")
         if (n := text.count(swap.find)) != 1:
-            close = difflib.get_close_matches(swap.find, text.split("\n"), n=1, cutoff=0.6)
-            hint = f"; the closest line is {close[0]!r}" if n == 0 and close else ""
+            close = "" if n else _closest(swap.find, text)
+            hint = f"; the closest line is {close!r}" if close else ""
             raise Refused(f"{swap.find[:80]!r} is in the description {n} times, it has to be there once{hint}")
         text = text.replace(swap.find, swap.replace)
+        if len(text) > 2 * DESCRIPTION_MOST:
+            raise Refused("the description would be far too long")
     return text
+
+
+def _fit(swaps: tuple[Swap, ...]) -> None:
+    """Looked at before a turn is taken: while one session works on endless texts, all others wait."""
+    if len(swaps) > SWAPS_MOST or any(max(len(s.find), len(s.replace)) > DESCRIPTION_MOST for s in swaps):
+        raise Refused(f"at most {SWAPS_MOST} places at once, each with {DESCRIPTION_MOST} characters at the most")
+    if not all(s.find for s in swaps):
+        raise Refused("`find` is empty")
 
 
 def _tags(tags: tuple[str, ...]) -> str:
@@ -97,10 +117,16 @@ def make_proof(video: Video, after: VideoText, question: str, reason: str) -> Pr
     )
 
 
+def _plainly(text: str) -> str:
+    """Without the spaces and empty lines that make no difference to a reader."""
+    lines = (" ".join(line.split()) for line in text.split("\n"))
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+
+
 def _wish(video: Video, after: VideoText) -> str:
-    """The same for the same words on the same video, however it is explained."""
-    text = json.dumps([video.id, *after.words], ensure_ascii=True)
-    return hashlib.sha256(text.encode()).hexdigest()
+    """The same for the same words on the same video, however it is explained, and with a space more as well."""
+    words = [video.id, _plainly(after.title), _plainly(after.description), *map(_plainly, after.tags)]
+    return hashlib.sha256(json.dumps(words, ensure_ascii=True).encode()).hexdigest()
 
 
 class Editor:
@@ -119,6 +145,7 @@ class Editor:
         self._desk = desk
         self._most = most_a_day
         self._pause = pause
+        self._seats = threading.Semaphore(WAITING_MOST)
 
     def edit_video(
         self,
@@ -134,6 +161,7 @@ class Editor:
         self._may_write()
         if description is not None and swaps:
             raise Refused("either a new description or places to replace in the old one, not both")
+        _fit(swaps)
         with self._turn(check):
             return self._edit(video_id, reason, check, title, description, swaps, tags)
 
@@ -170,6 +198,16 @@ class Editor:
     def _turn(self, check: Callable[[], None]) -> Iterator[None]:
         """One change at a time, from the first look to the last, for all sessions of this user. Otherwise many calls at
         once would all pass the checks before any of them has left a trace in the log."""
+        if not self._seats.acquire(blocking=False):
+            raise Refused(f"{WAITING_MOST} changes are waiting already. Send them one after the other")
+        try:
+            with self._alone(check):
+                yield
+        finally:
+            self._seats.release()
+
+    @contextmanager
+    def _alone(self, check: Callable[[], None]) -> Iterator[None]:
         turn = FileLock(self.ledger.path.with_suffix(".turn"), thread_local=False)
         end = time.monotonic() + WAIT_FOR_A_TURN
         while True:
@@ -187,7 +225,7 @@ class Editor:
 
     def changes(self, many: int) -> list[Cutting]:
         """The changes that were made, newest first."""
-        made = [str(e.fields["change"]) for e in self.ledger if e.event in WRITTEN]
+        made = [str(e.fields["change"]) for e in self.ledger.made()]
         return [c for change_id in reversed(made) if (c := self.archive.get(change_id))][:many]
 
     def _may_write(self) -> None:
@@ -210,7 +248,7 @@ class Editor:
         if problems := new.problems():
             raise Refused("YouTube would not take this: " + "; ".join(problems))
         proof = make_proof(video, new, question, reason)
-        if (done := sum(self.ledger.count_today(event) for event in WRITTEN)) >= self._most:
+        if (done := self.ledger.made_today()) >= self._most:
             raise Refused(f"{done} changes were made today, and the user allows {self._most} a day")
 
         wish = _wish(video, new)
@@ -220,6 +258,17 @@ class Editor:
             raise Refused(f"the user was asked {asked} times today. That is enough for one day")
 
         about = {"tool": tool, "video": video.id, "proof": proof.fingerprint, "wish": wish}
+        self._ask(proof, about, check)
+        now = self.youtube.video(video.id)
+        if (now.text, now.privacy) != (video.text, video.privacy):
+            self.ledger.append("not written", **about, why="changed meanwhile")
+            raise Refused(
+                "the video was changed while the question was open, so nothing was written. Read it again first"
+            )
+        return self._write(video, new, about)
+
+    def _ask(self, proof: Proof, about: dict[str, str], check: Callable[[], None]) -> None:
+        """Comes back after a yes, and only then."""
         self.ledger.append("asked", **about, fields=[c.field for c in proof.changes])
         try:
             answer = self._desk.ask(proof, check)
@@ -230,58 +279,56 @@ class Editor:
         if answer is not Answer.YES:
             raise Refused(_no(answer))
 
-        if self.youtube.video(video.id).text != video.text:
-            self.ledger.append("not written", **about, why="changed meanwhile")
-            raise Refused(
-                "the video was changed while the question was open, so nothing was written. Read it again first"
-            )
+    def _write(self, video: Video, new: VideoText, about: dict[str, str]) -> Done:
         cutting = self.archive.keep(video.id, video.text.to_snippet(), new.to_snippet())
-        self.ledger.append("writing", **about, change=cutting.id)
+        about = {**about, "change": cutting.id}
+        self.ledger.append("writing", **about)
+        lost: NoAnswer | None = None
         try:
             self.youtube.write_text(video, new)
-        except ChangedMeanwhile as error:
-            self.ledger.append("not written", **about, change=cutting.id, why="changed meanwhile")
-            raise Refused(str(error)) from error
+        except NoAnswer as error:  # it may have arrived all the same, so look before anything is said
+            lost = error
         except YouTubeError as error:
-            self._after_an_error(video, new, cutting, about, error)
+            self.ledger.append("not written", **about, why=str(error))
+            raise
         else:
-            self.ledger.append("written", **about, change=cutting.id)
+            self.ledger.append("written", **about)
 
-        now = self._read_back(video.id, new)
-        if now.text != new:
-            self.ledger.append("not as approved", **about, change=cutting.id)
+        after = self._read_back(video.id, new)
+        if after is not None and after.text == new:
+            if lost:
+                self.ledger.append("written", **about, why=str(lost))
+            return Done(cutting.id, after)
+        if lost:
+            self.ledger.append("perhaps written", **about, why=str(lost))
             raise Refused(
-                f"YouTube took change {cutting.id}, but the video does not read as approved. Tell the user, "
-                "show them the video as it is now, and offer to undo it"
-            )
-        return Done(cutting.id, now)
-
-    def _after_an_error(
-        self, video: Video, new: VideoText, cutting: Cutting, about: dict[str, str], error: YouTubeError
-    ) -> None:
-        """An answer that got lost does not mean that nothing was written. So look, before anything is said."""
-        try:
-            now = self.youtube.video(video.id).text
-        except YouTubeError:
-            now = None
-        if now == video.text:
-            self.ledger.append("not written", **about, change=cutting.id, why=str(error))
-            raise error
-        self.ledger.append("written" if now == new else "perhaps written", **about, change=cutting.id, why=str(error))
-        if now != new:
-            raise Refused(
-                f"it is not clear whether YouTube took change {cutting.id} ({error}). Read the video again, "
+                f"it is not clear whether YouTube took change {cutting.id} ({lost}). Read the video again in a minute, "
                 "tell the user, and offer to undo it"
-            ) from error
+            ) from lost
+        if after is None:
+            self.ledger.append("not read back", **about)
+            raise Refused(
+                f"change {cutting.id} was written, but the video could not be read afterwards. Tell the user, and read "
+                "it again in a minute"
+            )
+        self.ledger.append("not as approved", **about)
+        raise Refused(
+            f"YouTube took change {cutting.id}, but the video does not read as approved. Tell the user, "
+            "show them the video as it is now, and offer to undo it"
+        )
 
-    def _read_back(self, video_id: str, expected: VideoText) -> Video:
-        """YouTube can take a moment to show what it has just accepted."""
-        now = self.youtube.video(video_id)
-        for _ in range(READ_BACK_TRIES):
+    def _read_back(self, video_id: str, expected: VideoText) -> Video | None:
+        """The video as it is after the change. YouTube can take a moment to show what it has just accepted."""
+        now = None
+        for turn in range(1 + READ_BACK_TRIES):
+            if turn:
+                self._pause(1)
+            try:
+                now = self.youtube.video(video_id)
+            except YouTubeError:
+                continue
             if now.text == expected:
                 break
-            self._pause(1)
-            now = self.youtube.video(video_id)
         return now
 
 

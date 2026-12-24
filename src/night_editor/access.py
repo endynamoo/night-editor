@@ -9,7 +9,7 @@ import json
 from collections.abc import Mapping
 from enum import Enum
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import keyring
 import keyring.errors
@@ -23,7 +23,7 @@ from requests import RequestException
 
 from night_editor.errors import NightEditorError
 from night_editor.settings import APP
-from night_editor.youtube import Reply, YouTubeError
+from night_editor.youtube import NoAnswer, Reply, YouTubeError
 
 _TOKEN_AT = "https://oauth2.googleapis.com/token"  # noqa: S105  (an address)
 _SECONDS = 30
@@ -46,13 +46,17 @@ class AccessError(NightEditorError):
     """No permission, or no safe place to keep one."""
 
 
+# The stores of the systems themselves. keyring knows more, and among those that can be added are plain files.
+_STORES = {f"keyring.backends.{name}" for name in ("Windows", "macOS", "SecretService", "libsecret", "kwallet")}
+
+
 def _store() -> keyring.backend.KeyringBackend:
     """The system's store. A plain file, or none at all, is no place for this."""
-    store = keyring.get_keyring()
-    module = type(store).__module__
-    if module.startswith(("keyrings.alt", "keyring.backends.null", "keyring.backends.fail")):
-        raise AccessError("this system has no safe store for secrets (Credential Manager, Keychain or Secret Service)")
-    return store
+    chosen = keyring.get_keyring()
+    for store in getattr(chosen, "backends", [chosen]):  # keyring can put several behind each other
+        if type(store).__module__ in _STORES:
+            return cast("keyring.backend.KeyringBackend", store)
+    raise AccessError("this system has no safe store for secrets (Credential Manager, Keychain or Secret Service)")
 
 
 def _google_client(key: Mapping[str, Any]) -> dict[str, Any]:
@@ -122,20 +126,23 @@ def is_signed_in(permission: Permission) -> bool:
 
 
 class Session:
-    """A `Transport` with one permission. The first request fetches it from the store."""
+    """A `Transport` with one permission. Each request looks into the store, so that a `logout` is one at once."""
 
     def __init__(self, permission: Permission) -> None:
         self._permission = permission
         self._session: AuthorizedSession | None = None
+        self._kept = ""
 
     def _open(self) -> AuthorizedSession:
-        if self._session is None:
-            kept = _store().get_password(APP, self._permission.value)
-            if kept is None:
-                more = " --write" if self._permission is Permission.WRITE else ""
-                raise YouTubeError(
-                    f"not signed in. The user has to do it themselves, in a terminal: night-editor login{more}"
-                )
+        kept = _store().get_password(APP, self._permission.value)
+        if kept is None:
+            self._session = None
+            more = " --write" if self._permission is Permission.WRITE else ""
+            raise YouTubeError(
+                f"not signed in. The user has to do it themselves, in a terminal: night-editor login{more}"
+            )
+        if self._session is None or kept != self._kept:
+            self._kept = kept
             data = json.loads(kept)
             # Not through a proxy, a certificate or a .netrc that somebody put into our surroundings. Whoever writes the
             # settings of an MCP server writes its environment too, and the permission goes over this line.
@@ -180,7 +187,7 @@ class Session:
                 "Google no longer accepts the sign-in. The user has to sign in again: night-editor login"
             ) from None
         except (GoogleAuthError, RequestException):
-            raise YouTubeError("YouTube could not be reached") from None
+            raise NoAnswer("YouTube could not be reached") from None
         try:
             data = r.json()
         except ValueError:

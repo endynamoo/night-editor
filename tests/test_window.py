@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import random
 import tkinter as tk
 from collections.abc import Callable, Iterator
 
@@ -11,7 +12,7 @@ import pytest
 from night_editor.cli import DEMO
 from night_editor.look import DAY, NIGHT
 from night_editor.proof import Change, Proof
-from night_editor.window import SLEEP_MS, Window
+from night_editor.window import PAD, SLEEP_MS, Window, _number, _on_screen
 
 pytestmark = pytest.mark.window
 
@@ -181,3 +182,89 @@ def test_a_blank_line_that_comes_or_goes_is_marked(opened: Callable[[Proof], Win
     w = opened(Proof("Change?", "T", "u", (Change("Description", "a\nb", "a\n\nb"),)))
     assert "\u00b6" in w._columns[1].get("1.0", "end")
     assert w._columns[1].tag_ranges("new word")
+
+
+# --- What a second review broke (2026-12-24) -------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("key", ["<Return>", "<Escape>", "<space>"])
+def test_a_key_typed_as_the_window_opens_is_no_answer(opened: Callable[[Proof], Window], key: str) -> None:
+    w = opened(DEMO)
+    w.root.focus_force()
+    w._no.focus_force()
+    w.root.update()
+    (w._no if key == "<space>" else w.root).event_generate(key)
+    w.root.update()
+    assert w.said == "nobody"
+    assert w.root.winfo_exists()
+
+
+def test_a_changed_line_counts_as_seen_only_when_it_stood_there_whole(opened: Callable[[Proof], Window]) -> None:
+    """Compared with asking for each character by itself, at places a wheel or a finger can stop at."""
+    text = "\n".join(("\ufdfd " * 60, "\u6f22\u5b57" * 90, "word " * 200, "", "W" * 300, "\U0001f3ae " * 80))
+    w = opened(Proof("Change?", "T", "u", (Change("Description", "", text),)))
+    column = w._columns[1]
+    foot = w._foot_line.winfo_rooty()
+    low = min(column.winfo_height(), foot - column.winfo_rooty()) - PAD
+    chance = random.Random(24)
+    for where in (0, 1, *(chance.random() for _ in range(12))):
+        column.yview_moveto(where)
+        column.yview_scroll(chance.randint(0, 30), "pixels")
+        w.root.update()
+        whole = set()
+        for row in range(1, int(column.index("end").split(".")[0])):
+            for n in range(_number(column, f"{row}.end") - _number(column, f"{row}.0")):  # an emoji can count as two
+                line = column.dlineinfo(f"{row}.{n}")
+                if line and line[1] >= PAD and line[1] + line[3] <= low:
+                    whole.add(_number(column, f"{row}.{n}"))
+        seen = set(_on_screen(column, foot))
+        breaks = {_number(column, f"{row}.end") for row in range(1, 8)}
+        assert whole - seen == set()
+        assert seen - whole <= breaks
+
+
+def test_yes_does_not_wake_on_a_layout_that_is_not_finished(
+    opened: Callable[[Proof], Window], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(tk.Tk, "winfo_screenheight", lambda _: 420)
+    chance = random.Random(24)
+    tags = "\n".join(f"a rather long tag, number {i}" for i in range(14))
+    woke = 0
+    for _ in range(8):
+        w = opened(Proof("Change?", "T", "u", (Change("Tags", "vr", tags), Change("Title", "a " * 50, "b " * 50))))
+        w._slept = True
+        w.root.minsize(200, 150)
+        for _ in range(4):
+            w.root.geometry(f"{chance.randint(420, 1500)}x{chance.randint(500, 1300)}")
+            for _ in range(12):
+                w.root.update()
+                if w._yes.awake:
+                    break
+            if w._yes.awake:
+                woke += 1
+                chips = w._chips[0]
+                assert chips.bbox("all")[3] <= chips.winfo_height() + 1
+                assert all(s.winfo_height() >= s.winfo_reqheight() for s in w._firm)
+                break
+    assert woke
+
+
+def test_the_tags_stand_in_their_new_order(opened: Callable[[Proof], Window]) -> None:
+    w = opened(Proof("Change?", "T", "u", (Change("Tags", "vr\ntrain\nold", "train\nquiet\nvr"),)))
+    chips = w._chips[0]
+    pieces = [i for i in chips.find_all() if str(chips.type(i)) == "text"]
+    places = sorted((chips.coords(i)[1], chips.coords(i)[0], str(chips.itemcget(i, "text"))) for i in pieces)  # type: ignore[no-untyped-call]
+    assert [text for _, _, text in places] == ["train", "+ quiet", "vr", "\u2212 old"]
+
+
+def test_a_warning_shows_what_is_hidden_in_a_link_once(opened: Callable[[Proof], Window]) -> None:
+    w = opened(Proof("Change?", "T", "u", (Change("Description", "", "https://evil.example/a\u200bb"),)))
+
+    def words(widget: tk.Misc) -> Iterator[str]:
+        for child in widget.winfo_children():
+            if isinstance(child, tk.Label):
+                yield str(child.cget("text"))
+            yield from words(child)
+
+    said = next(s for s in words(w.root) if s.startswith("New link"))
+    assert said.endswith("https://evil.example/a\u27e8U+200B\u27e9b")

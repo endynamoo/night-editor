@@ -7,6 +7,7 @@ import re
 import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
+from itertools import groupby
 from typing import Final, Literal
 
 # --- Characters nobody can see --------------------------------------------------------------------------------------
@@ -18,66 +19,126 @@ _BRACKET: Final = "\u27e8"  # what we write them out with, so a real one is writ
 
 # Control, format, private, unassigned, and the two separators no editor shows ...
 _UNSEEN: Final = {"Cc", "Cf", "Co", "Cn", "Cs", "Zl", "Zp"}
-# ... and those that count as marks or letters and are drawn as nothing: fillers, blanks, and the variation selectors,
-# in which whole sentences can be hidden.
-_BLANK: Final = {0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x180B, 0x180C, 0x180D, 0x180F, 0x2800, 0x3164, 0xFFA0}
-_BLANK_RANGES: Final = (range(0xFE00, 0xFE10), range(0xE0100, 0xE01F0))
-_SPACES: Final = re.compile(r" {4,}")
+# ... and those that count as marks, letters or signs and are drawn as nothing, by all fonts or by common ones: fillers,
+# blanks, pieces of tall brackets, and the variation selectors, in which whole sentences can be hidden. A list like this
+# is never complete: what is drawn is up to the font.
+_BLANK: Final = {
+    *(
+        0x034F,
+        0x115F,
+        0x1160,
+        0x17B4,
+        0x17B5,
+        0x180B,
+        0x180C,
+        0x180D,
+        0x180F,
+        0x20E8,
+        0x2800,
+        0x303F,
+        0x3164,
+        0xFFA0,
+        0xFFFC,
+    ),
+    *(0x13441, 0x13442, 0x16FE4, 0x1D159),
+    *(*range(0x1CD0, 0x1D00), *range(0x239B, 0x23B2), *range(0xFE00, 0xFE10), *range(0xE0100, 0xE01F0)),
+}
+_MARKS_MOST: Final = 4  # on one letter; no living script needs more
+_GAP: Final = re.compile(r"[ \u3000]{4,}")  # the second one is the space of Japanese and Chinese, as wide as a letter
 
 
-def _is_symbol(char: str) -> bool:
-    return unicodedata.category(char) in {"So", "Sm"}
+# Emoji that Unicode does not count among the "other symbols": info, exclamation marks, a wave, arrows, squares.
+_MORE_EMOJI: Final = "\u2139\u203c\u2049\u3030\u2194\u2934\u2935\u25fb\u25fc\u25fd\u25fe"
+
+
+def _can_be_an_emoji(char: str) -> bool:
+    return unicodedata.category(char) == "So" or char in _MORE_EMOJI
 
 
 def _belongs_to_an_emoji(text: str, i: int) -> bool:
     """A joiner between two faces, or the mark that makes a symbol an emoji: what a keyboard puts in by itself."""
     before, after = text[i - 1 : i], text[i + 1 : i + 2]
     if text[i] == _EMOJI_LOOK:
-        return bool(before) and (_is_symbol(before) or (before in "0123456789#*" and after == _KEYCAP))
+        return bool(before) and (_can_be_an_emoji(before) or (before in "0123456789#*" and after == _KEYCAP))
     if text[i] == _ZWJ and before and after:
-        return (_is_symbol(before) or before == _EMOJI_LOOK or unicodedata.category(before) == "Sk") and _is_symbol(
-            after
-        )
+        return (
+            _can_be_an_emoji(before) or before == _EMOJI_LOOK or unicodedata.category(before) == "Sk"
+        ) and _can_be_an_emoji(after)
     return False
 
 
-def _is_hidden(text: str, i: int) -> bool:
-    char, code = text[i], ord(text[i])
-    if char in "\n\t \u3000":  # the last one is the space of Japanese and Chinese, as wide as a letter
-        return False
-    unseen = unicodedata.category(char) in _UNSEEN or char.isspace() or code in _BLANK
-    return (unseen or any(code in r for r in _BLANK_RANGES)) and not _belongs_to_an_emoji(text, i)
+def _script(char: str) -> str:
+    """The first word of a character's name: THAI, ARABIC, LATIN ... and COMBINING for marks that go on any letter."""
+    return unicodedata.name(char, "").split(" ")[0] if char else ""
+
+
+def _hidden(text: str) -> list[bool]:
+    """For each character, whether nobody can see it where it stands.
+
+    A mark is seen on a letter of its own script, once. The same one again lies exactly on top of the first, and a pile
+    of them looks like one: whoever is out of place, and all above it, count as hidden.
+    """
+    said: list[bool] = []
+    base, pile = "", set[str]()
+    lost = False
+    for i, char in enumerate(text):
+        kind = unicodedata.category(char)
+        if _belongs_to_an_emoji(text, i):
+            hidden = False
+        else:
+            hidden = kind in _UNSEEN and char != "\n"
+            hidden = hidden or (char.isspace() and char not in "\n \u3000") or ord(char) in _BLANK
+        if kind.startswith("M"):
+            out_of_place = char in pile or len(pile) >= _MARKS_MOST or _script(char) not in {"COMBINING", _script(base)}
+            hidden = lost = lost or hidden or (out_of_place and char != _EMOJI_LOOK)
+            pile.add(char)
+        else:
+            base, lost = char, False
+            pile.clear()
+        said.append(hidden)
+    return said
 
 
 def hidden_characters(text: str) -> int:
-    return sum(_is_hidden(text, i) for i in range(len(text)))
+    return sum(_hidden(text))
+
+
+def _count_gap(found: re.Match[str]) -> str:
+    said = ""
+    for char, run in groupby(found.group()):
+        n = len(list(run))
+        said += f"\u27e8{n} {'' if char == ' ' else 'wide '}space{'' if n == 1 else 's'}\u27e9"
+    return said
 
 
 def reveal(text: str) -> str:
-    """The text with everything nobody can see written out, as ``⟨U+202E⟩`` or ``⟨40 spaces⟩``.
+    """The text with everything written out that we know nobody can see, as ``⟨U+202E⟩`` or ``⟨40 spaces⟩``.
 
-    Hidden characters can turn the reading direction round, or carry words that only a machine reads. Two texts that
-    differ never look the same: that is why the bracket itself is written out as well.
+    Hidden characters can turn the reading direction round, or carry words that only a machine reads. What is written
+    out can never be taken for what is there: that is why the bracket itself is written out as well.
     """
     shown = "".join(
-        f"\u27e8U+{ord(c):04X}\u27e9" if c == _BRACKET or _is_hidden(text, i) else c for i, c in enumerate(text)
+        f"\u27e8U+{ord(c):04X}\u27e9" if hidden or c == _BRACKET else c
+        for c, hidden in zip(text, _hidden(text), strict=True)
     )
-    return _SPACES.sub(lambda m: f"\u27e8{len(m.group())} spaces\u27e9", shown)
+    return _GAP.sub(_count_gap, shown)
 
 
 # --- Links ----------------------------------------------------------------------------------------------------------
 
 _DOT: Final = r"[.\u3002\uff0e\uff61]"  # the dots of East Asia count as one in a web address
+_SCHEME: Final = r"[a-z][a-z0-9+.\-]{0,20}://"
+_REST: Final = rf"(?:(?!{_SCHEME})[^\s<>])"  # where the next one begins, this one ends: "https://a,https://b" are two
 _LINK: Final = re.compile(
-    rf"""(?:[a-z][a-z0-9+.-]*://[^\s<>"']+               # with a scheme
-    |[\w.+-]+@(?:[\w-]+{_DOT})+[^\W\d_][\w-]+            # an e-mail address
-    |(?<![\w@.])@[\w.\-]{{3,}}                           # a channel's @name
-    |(?<![\w@-])(?:\d{{1,3}}\.){{3}}\d{{1,3}}(?::\d+)?(?:[/?\#][^\s<>"']*)?   # numbers only
-    |(?<![\w@-])(?:[\w-]+{_DOT})+[^\W\d_][\w-]+(?::\d+)?(?:[/?\#][^\s<>"']*)?   # a bare name, with or without a path
+    rf"""(?:{_SCHEME}{_REST}+
+    |[\w.+-]{{1,64}}@(?:[\w-]+{_DOT})+[^\W\d_][\w-]+     # an e-mail address
+    |(?<!\w)@[\w.\-]{{3,}}                               # a channel's @name
+    |(?<![\w@-])(?:\d{{1,3}}\.){{3}}\d{{1,3}}(?::\d+)?(?:[/?\#]{_REST}*)?   # numbers only
+    |(?<![\w@-])(?:[\w-]+{_DOT})+[^\W\d_][\w-]+(?::\d+)?(?:[/?\#]{_REST}*)?   # a bare name, with or without a path
     )""",
     re.IGNORECASE | re.VERBOSE,
 )
-_AFTER_A_LINK: Final = ".,;:!?)]}\u2026\u3002"
+_AFTER_A_LINK: Final = ".,;:!?)]}'\"\u2026\u3002\u201d\u2019\u00bb"
 _HOST: Final = re.compile(r"^(?:[a-z][a-z0-9+.-]*://)?(?:[^/?#@]*@)?([^/?#:]*)", re.IGNORECASE)
 
 
@@ -85,6 +146,12 @@ def links(text: str) -> tuple[str, ...]:
     """What a site may make a link of, each once, in their order. Rather one too many: "a.txt" is one as well."""
     found = (m.group(0).rstrip(_AFTER_A_LINK) for m in _LINK.finditer(text))
     return tuple(dict.fromkeys(found))
+
+
+def name_ends(link: str) -> int:
+    """Where in a link the name of the site ends: what stands there says whose it is."""
+    host = _HOST.match(link)
+    return host.end() if host else 0
 
 
 def is_odd(link: str) -> bool:

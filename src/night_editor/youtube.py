@@ -35,6 +35,10 @@ class YouTubeError(NightEditorError):
     """YouTube said no, or could not be reached. The text is fit for the model: no address, no token."""
 
 
+class NoAnswer(YouTubeError):
+    """None came, or YouTube itself had trouble: nobody knows what became of the request."""
+
+
 class ChangedMeanwhile(YouTubeError):
     """The video is no longer as it was when the proof was made."""
 
@@ -220,7 +224,8 @@ class YouTube:
         if not 200 <= reply.status < 300:  # noqa: PLR2004
             error = reply.body.get("error", {})
             why = error.get("message", "") if isinstance(error, Mapping) else ""
-            raise YouTubeError(f"YouTube answered {reply.status}{': ' + str(why)[:300] if why else ''}")
+            kind = NoAnswer if reply.status >= 500 else YouTubeError  # noqa: PLR2004
+            raise kind(f"YouTube answered {reply.status}{': ' + str(why)[:300] if why else ''}")
         return reply.body
 
     # --- Reading ---------------------------------------------------------------------------------------------------

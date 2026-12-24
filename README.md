@@ -2,9 +2,9 @@
 
 **Your AI works on your YouTube channel. You are the night editor: nothing goes to print without your yes.**
 
-Night Editor is an [MCP](https://modelcontextprotocol.io) server, built for Claude Code; other programs that start MCP servers should work as well. The AI can read your channel:
-videos, statistics, comments. When it wants to change a title, a description or tags, a window opens on your screen with the old text beside the new
-one, and waits.
+Night Editor is an [MCP](https://modelcontextprotocol.io) server, built for Claude Code; other programs that start MCP servers should work as well. The
+AI can read your channel: videos, statistics, comments. When it wants to change a title, a description or tags, a window opens on your screen with the
+old text beside the new one, and waits.
 
 ![Three changes one after the other: the window shows old and new text, the pointer presses Yes, and the result is read back](docs/pictures/night-editor.gif)
 
@@ -34,11 +34,11 @@ What is easy to get wrong with YouTube in particular:
 | | |
 |---|---|
 | **You see the change, not the call** | Old and new side by side, changed words marked, what stays the same folded away |
-| **New and missing links are called out** | So are names with look-alike letters, and characters nobody can see are written out: `⟨U+200B⟩` |
+| **New and missing links are called out** | So are names with look-alike letters, and hidden characters are written out: `⟨U+200B⟩` |
 | **"Yes" has to be earned** | It wakes up only when every change has been on your screen. Enter, Escape and silence mean No |
 | **What you saw is what is sent** | If the video changed while you were reading, nothing is written |
 | **Nothing gets lost** | All fields are sent back whole, the result is read back and compared, and every change can be undone |
-| **A no stays a no** | The same change is not asked again that day, and nobody is asked until they are tired |
+| **A no stays a no** | The same words are not asked again that day, and the questions of a day have a limit |
 | **It cannot delete** | Every request goes through one list of allowed calls. There is no delete on it |
 | **It keeps a log** | Of every question and answer. Each line carries the hash of the one before, and if the log is broken, nothing more is changed |
 | **It never sees your password** | You sign in at Google. Permissions stay in your system's own store, and no tool can show them |

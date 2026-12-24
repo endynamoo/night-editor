@@ -12,6 +12,9 @@
 6. **Write**, with the version YouTube gave us (`If-Match`). That closes the gap between step 4 and now.
 7. **Read back and compare.** If the result is not what was approved, the AI is told to say so.
 
+A refusal by YouTube is sure. No answer is not: the change may be there all the same. So then we look several times, and if the new text does not show up,
+the log says "perhaps written". Such a change counts for the day and can be undone, like one whose end is missing because the computer went off.
+
 Step 7 earned its place on the first real change: the video had no spoken language, and YouTube had filled in "en-US" without a word. Now Night Editor names
 one itself, the language of the title, and shows it in the window like any other change.
 
@@ -26,14 +29,16 @@ The answer has to repeat a random token and the fingerprint of the proof, and th
 
 ## "Yes" sleeps
 
-For 1.2 seconds after opening, because windows jump up under clicks. And until each change has been on the screen: `_note_changes` lists a place every 20
-characters of each change, `_look_around` strikes off what is visible. An early version looked once before the list was written, found it empty and took that for
+For 1.2 seconds after opening nothing is an answer, because windows jump up under clicks and keys. A "No" sleeps as well: it lasts for the day, and one
+typed into another window should not. And "Yes" sleeps until each change has been on the screen: `_note_changes` collects the changed characters, and
+`_look_around` strikes off those whose lines stand there whole. An early version looked once before the list was written, found it empty and took that for
 "all seen". The list is `None` until it exists now, and `tests/test_window.py` presses "Yes" too early in several ways.
 
 ## One question at a time
 
 `Editor._turn` holds a lock from the first look to the last, across all sessions of a user. Without it, 25 calls at once all pass the checks before any of
-them has left a trace in the log, and "not asked again after a no" is worth nothing.
+them has left a trace in the log, and "not asked again after a no" is worth nothing. Whoever holds the turn makes all others wait, so everything that can take
+long is refused or bounded before. And only eight calls may wait at once: each takes a thread, and without one left nobody could read.
 
 ## Two permissions
 

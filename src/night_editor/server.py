@@ -15,10 +15,10 @@ from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
 
 from night_editor import __version__
-from night_editor.editor import REASON_MOST, Done, Editor, Swap
+from night_editor.editor import REASON_MOST, SWAPS_MOST, Done, Editor, Swap
 from night_editor.errors import NightEditorError
 from night_editor.ledger import LedgerBroken
-from night_editor.youtube import Video
+from night_editor.youtube import DESCRIPTION_MOST, Video
 
 INSTRUCTIONS: Final = """\
 Night Editor works on the user's own YouTube channel. Reading is free. Every change opens a window on the user's
@@ -45,8 +45,13 @@ Reason = Annotated[
 
 
 class Replacement(BaseModel):
-    find: Annotated[str, Field(min_length=1, description="Text that is in the description exactly once")]
-    replace: Annotated[str, Field(description="What stands there instead; empty takes it out")]
+    find: Annotated[
+        str,
+        Field(min_length=1, max_length=DESCRIPTION_MOST, description="Text that is in the description exactly once"),
+    ]
+    replace: Annotated[
+        str, Field(max_length=DESCRIPTION_MOST, description="What stands there instead; empty takes it out")
+    ]
 
 
 def _video(video: Video, *, whole: bool) -> dict[str, Any]:
@@ -136,7 +141,7 @@ def build(editor: Editor, today: Callable[[], date] = date.today) -> MCPServer:
         title: str | None = None,
         description: Annotated[str | None, Field(description="The whole new description")] = None,
         replace_in_description: Annotated[
-            list[Replacement] | None, Field(description="Or: single places in the old one")
+            list[Replacement] | None, Field(max_length=SWAPS_MOST, description="Or: single places in the old one")
         ] = None,
         tags: Annotated[list[str] | None, Field(description="All tags, not only the new ones")] = None,
     ) -> dict[str, Any]:

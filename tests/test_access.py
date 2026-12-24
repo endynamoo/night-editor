@@ -24,6 +24,7 @@ TOKEN = "1//a-refresh-token-nobody-may-see"
 
 
 class Store(keyring.backend.KeyringBackend):
+    __module__ = "keyring.backends.SecretService"  # it stands in for one of these
     priority = 5
 
     def __init__(self) -> None:
@@ -166,6 +167,28 @@ def test_a_system_without_a_safe_store(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(keyring, "get_keyring", lambda: unsafe)
     with pytest.raises(AccessError, match="no safe store"):
         access.is_signed_in(Permission.READ)
+
+
+def test_a_plain_file_behind_a_safe_store_is_not_used(store: Store, monkeypatch: pytest.MonkeyPatch) -> None:
+    """keyring can put several stores behind each other, and takes the next one where the first has nothing."""
+    unsafe = type("PlaintextKeyring", (), {"__module__": "keyrings.alt.file"})()
+    monkeypatch.setattr(keyring, "get_keyring", lambda: SimpleNamespace(backends=[unsafe, store]))
+    assert access._store() is store
+    monkeypatch.setattr(keyring, "get_keyring", lambda: SimpleNamespace(backends=[unsafe]))
+    with pytest.raises(AccessError, match="no safe store"):
+        access.is_signed_in(Permission.READ)
+
+
+def test_signing_out_ends_a_running_session(store: Store, monkeypatch: pytest.MonkeyPatch) -> None:
+    kept = {"refresh_token": TOKEN, "client_id": "id", "client_secret": "s"}
+    store.set_password("night-editor", "read", json.dumps(kept))
+    reply = SimpleNamespace(status_code=200, json=dict)
+    monkeypatch.setattr("google.auth.transport.requests.AuthorizedSession.request", lambda *_, **__: reply)
+    session = Session(Permission.READ)
+    assert session.send("GET", DATA + "videos", {}, None, {}).status == 200
+    access.sign_out(Permission.READ)
+    with pytest.raises(YouTubeError, match="not signed in"):
+        session.send("GET", DATA + "videos", {}, None, {})
 
 
 def test_without_a_sign_in_the_model_learns_whose_turn_it_is(store: Store) -> None:

@@ -8,9 +8,10 @@ from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from typing import Any, Final
 
-from night_editor.text import hidden_characters, is_odd, links
+from night_editor.text import hidden_characters, is_odd, links, name_ends, reveal
 
 LINK_SHOWN: Final = 110
+ODD_SHOWN: Final = 3
 
 
 @dataclass(frozen=True, slots=True)
@@ -23,8 +24,20 @@ class Change:
 
 
 def _short(link: str) -> str:
-    """A link's name stands at its beginning, so a long one is cut at the end."""
-    return link if len(link) <= LINK_SHOWN else f"{link[:LINK_SHOWN]}\u2026 ({len(link)} characters)"
+    """A link as it really is, cut behind its name. A name that is too long itself is cut in the middle: whose it is
+    stands at its end."""
+    name, rest = reveal(link[: name_ends(link)]), reveal(link[name_ends(link) :])
+    if len(name) + len(rest) <= LINK_SHOWN:
+        return name + rest
+    if len(name) > LINK_SHOWN:
+        name = f"{name[:40]}\u2026{name[-60:]}"
+    return f"{name}{rest[: LINK_SHOWN - len(name)]}\u2026 ({len(link)} characters)"
+
+
+def _only_in_the_first(one: str, other: str) -> list[str]:
+    """Links, the ones with an "https://" first: "a.txt" is hardly one, and there is not room for all."""
+    there = set(links(other))
+    return sorted((link for link in links(one) if link not in there), key=lambda link: "://" not in link)
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,22 +68,28 @@ class Proof:
                 said.append(f"{many} in the new {name} that nobody can see: look for \u27e8 \u27e9")
             if c.before.strip() and not c.after.strip():
                 said.append(f"The {name} would be empty")
-            if odd := [link for link in links(c.after) if link not in links(c.before) and is_odd(link)]:
-                more = f", and {len(odd) - 1} more like it" if len(odd) > 1 else ""
-                said.append(f"A new link in the {name} whose name can deceive: {_short(odd[0])}{more}")
-            if c.field == "Tags" and sorted(c.before.split("\n")) == sorted(c.after.split("\n")):
-                said.append("The same tags in another order")
+            odd = [link for link in _only_in_the_first(c.after, c.before) if is_odd(link)]
+            said += [f"A new link in the {name} whose name can deceive: {_short(link)}" for link in odd[:ODD_SHOWN]]
+            if len(odd) > ODD_SHOWN:
+                said.append(f"And {len(odd) - ODD_SHOWN} more new links like that")
+            if c.field == "Tags":
+                old, new = c.before.split("\n"), c.after.split("\n")
+                stay, stayed = [t for t in old if t in new], [t for t in new if t in old]
+                if stay != stayed:
+                    same = sorted(stay) == sorted(stayed)
+                    said.append("The tags that stay are in another order" if same else "A tag is there less often")
         return tuple(said)
 
     @property
     def notes(self) -> tuple[str, ...]:
-        """What is easy to overlook in a long text."""
-        said: list[str] = []
+        """What is easy to overlook in a long text. The new ones first: a window may not have room for all."""
+        new, gone = [], []
         for c in self.changes:
-            old, new, name = links(c.before), links(c.after), c.field.lower()
-            said += [f"New link in the {name}: {_short(link)}" for link in new if link not in old and not is_odd(link)]
-            said += [f"Link gone from the {name}: {_short(link)}" for link in old if link not in new]
-        return tuple(said)
+            name = c.field.lower()
+            fresh = (link for link in _only_in_the_first(c.after, c.before) if not is_odd(link))
+            new += [f"New link in the {name}: {_short(link)}" for link in fresh]
+            gone += [f"Link gone from the {name}: {_short(link)}" for link in _only_in_the_first(c.before, c.after)]
+        return (*new, *gone)
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), ensure_ascii=True)

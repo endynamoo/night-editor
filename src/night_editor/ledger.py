@@ -92,13 +92,28 @@ class Ledger:
                 file.write(line + "\n")
         return entry
 
-    def _today(self) -> Iterator[Entry]:
-        """What is of this day, by the user's clock."""
-        today = self._now().astimezone().date()
-        return (e for e in self if datetime.fromisoformat(e.at).astimezone().date() == today)
+    def made(self) -> list[Entry]:
+        """The changes that went out and were not refused. One without an end is among them: whoever was switched off
+        after sending it does not know what became of it."""
+        out: dict[Any, Entry] = {}
+        for entry in self:
+            if entry.event == "writing":
+                out[entry.fields["change"]] = entry
+            elif entry.event == "not written":
+                out.pop(entry.fields.get("change"), None)
+        return list(out.values())
+
+    def is_today(self, entry: Entry) -> bool:
+        """By the user's clock."""
+        return datetime.fromisoformat(entry.at).astimezone().date() == self._now().astimezone().date()
+
+    def made_today(self) -> int:
+        return sum(map(self.is_today, self.made()))
 
     def count_today(self, event: str) -> int:
-        return sum(1 for e in self._today() if e.event == event)
+        return sum(e.event == event and self.is_today(e) for e in self)
 
     def happened_today(self, event: str, **fields: Any) -> bool:
-        return any(e.event == event and all(e.fields.get(k) == v for k, v in fields.items()) for e in self._today())
+        return any(
+            e.event == event and all(e.fields.get(k) == v for k, v in fields.items()) and self.is_today(e) for e in self
+        )
