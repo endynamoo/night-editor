@@ -6,7 +6,7 @@
 
 Night Editor is an [MCP](https://modelcontextprotocol.io) server, built for Claude Code; other programs that start MCP servers should work as well. The
 AI can read your channel: videos, statistics, comments. When it wants to change a title, a description or tags, a window opens on your screen with the
-old text beside the new one, and waits.
+old text beside the new one, and waits. The same goes for a new picture, an upload, and an answer to a comment.
 
 ![Three changes one after the other: the window shows old and new text, the pointer presses Yes, and the result is read back](docs/pictures/night-editor.gif)
 
@@ -39,7 +39,7 @@ What is easy to get wrong with YouTube in particular:
 | **New and missing links are called out** | So are names with look-alike letters, and hidden characters are written out: `⟨U+200B⟩` |
 | **"Yes" has to be earned** | It wakes up only when every change has been on your screen. Enter, Escape and silence mean No |
 | **What you saw is what is sent** | If the video changed while you were reading, nothing is written |
-| **Nothing gets lost** | All fields are sent back whole, the result is read back and compared, and every change but an upload can be undone |
+| **Nothing gets lost** | All fields are sent back whole, the result is read back and compared, and every change but an upload or a comment can be undone |
 | **A no stays a no** | The same words are not asked again that day, and the questions of a day have a limit |
 | **It cannot delete** | Every request with your permission goes through one list of allowed calls. There is no delete on it |
 | **It keeps a log** | Of every question and answer. Each line carries the hash of the one before, and if the log is broken, nothing more is changed |
@@ -51,7 +51,7 @@ What is easy to get wrong with YouTube in particular:
 |---|---|
 | `channel`, `videos`, `video` | Names, words, numbers |
 | `stats` | Views, minutes and subscribers day by day |
-| `comments` | YouTube wants the permission to change things for these, although they are only read |
+| `comments` | Under one video or all, with the answers, and who is still waiting for one. YouTube wants the permission to change things for these, although they are only read |
 | `changes` | What was changed here |
 
 | Each one asks you | |
@@ -61,7 +61,8 @@ What is easy to get wrong with YouTube in particular:
 | `video_upload` | A new video, **always private**. It plays in the window, beside its title, description and tags |
 | `video_visibility` | Public, unlisted or private, now or at a time. A question of its own, so that nothing goes public by the way |
 | `video_category` | One or many videos in one question |
-| `undo` | Takes a change back. An upload it cannot: there is no delete in here |
+| `comment_write` | A comment or an answer, **only under your own videos**. You see what it answers, and in whose name |
+| `undo` | Takes a change back. An upload or a comment it cannot: there is no delete in here |
 
 [What comes next](#what-comes-next).
 
@@ -147,7 +148,7 @@ uv run pytest -m window   # opens real windows for a moment
 
 ## What comes next
 
-Playlists, then answers to comments. Each with the same window. Deleting is not planned.
+Playlists, with the same window. Deleting is not planned.
 
 ## Licence
 

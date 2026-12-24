@@ -13,6 +13,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from typing import Any, Final, Protocol, Self
 
+from night_editor.comment import Comment, thread_of
 from night_editor.errors import NightEditorError
 from night_editor.film import Film
 
@@ -21,9 +22,17 @@ UPLOAD: Final = "https://youtube.googleapis.com/upload/youtube/v3/"
 ANALYTICS: Final = "https://youtubeanalytics.googleapis.com/v2/"
 
 _READS: Final = frozenset({DATA + "channels", DATA + "videos", DATA + "playlistItems", ANALYTICS + "reports"})
-# YouTube wants the permission to change things for this one, even though it only reads.
-_READS_WITH_WRITE: Final = frozenset({DATA + "commentThreads"})
-_WRITES: Final = frozenset({("PUT", DATA + "videos"), ("POST", UPLOAD + "thumbnails/set"), ("POST", UPLOAD + "videos")})
+# YouTube wants the permission to change things for these, even though they only read.
+_READS_WITH_WRITE: Final = frozenset({DATA + "commentThreads", DATA + "comments"})
+_WRITES: Final = frozenset(
+    {
+        ("PUT", DATA + "videos"),
+        ("POST", UPLOAD + "thumbnails/set"),
+        ("POST", UPLOAD + "videos"),
+        ("POST", DATA + "commentThreads"),
+        ("POST", DATA + "comments"),
+    }
+)
 
 _COMMENTS_NEED_MORE: Final = (
     "YouTube shows comments only to programs that may also change the channel. If the user wants that, they can allow "
@@ -240,15 +249,6 @@ class Channel:
     videos: int
 
 
-@dataclass(frozen=True, slots=True)
-class Comment:
-    author: str
-    at: str
-    likes: int
-    text: str
-    replies: int
-
-
 class YouTube:
     """The user's own channel. `write` is there only once the user has allowed it."""
 
@@ -319,7 +319,9 @@ class YouTube:
         )
         return self._mine
 
-    def _own(self) -> Channel:
+    @property
+    def own(self) -> Channel:
+        """The channel, asked for once: its name and id do not change while this runs."""
         return self._mine or self.channel()
 
     def videos(self, many: int) -> list[Video]:
@@ -327,7 +329,7 @@ class YouTube:
         page = self._call(
             "GET",
             DATA + "playlistItems",
-            {"part": "contentDetails", "playlistId": self._own().uploads, "maxResults": str(many)},
+            {"part": "contentDetails", "playlistId": self.own.uploads, "maxResults": str(many)},
         )
         ids = [i["contentDetails"]["videoId"] for i in page.get("items", [])]
         return self._videos(ids) if ids else []
@@ -348,7 +350,7 @@ class YouTube:
     def some(self, ids: list[str]) -> list[Video]:
         """Several of them, or none if one is not the user's."""
         found = self._videos(ids)
-        if len(found) != len(ids) or any(v.channel_id != self._own().id for v in found):
+        if len(found) != len(ids) or any(v.channel_id != self.own.id for v in found):
             raise YouTubeError("there is no such video on this channel")
         return found
 
@@ -362,32 +364,41 @@ class YouTube:
                 return data
         raise YouTubeError("the picture the video has now could not be read")
 
-    def comments(self, video_id: str, many: int) -> list[Comment]:
-        page = self._call(
-            "GET",
-            DATA + "commentThreads",
-            {
-                "part": "snippet",
-                "videoId": self.video(video_id).id,
-                "maxResults": str(many),
-                "textFormat": "plainText",
-                "order": "time",
-            },
-        )
+    def comments(self, video_id: str | None, many: int, *, replies: bool = True) -> list[Comment]:
+        """The newest threads under one of the user's videos, or under all of them, with every answer in them."""
+        where = {"videoId": self.video(video_id).id} if video_id else {"allThreadsRelatedToChannelId": self.own.id}
+        return self._threads({**where, "maxResults": str(many), "order": "time"}, replies=replies)
+
+    def thread(self, comment_id: str) -> Comment:
+        """The first comment of the thread this one is in, with all answers."""
+        if not (found := self._threads({"id": thread_of(comment_id)}, replies=True)):
+            raise YouTubeError("there is no such comment, or not any more")
+        return found[0]
+
+    def comment(self, comment_id: str) -> Comment:
+        found = self._comments({"id": comment_id})
+        if not found:
+            raise YouTubeError("there is no such comment, or not any more")
+        return found[0]
+
+    def _threads(self, which: Mapping[str, str], *, replies: bool) -> list[Comment]:
+        parts = "snippet,replies" if replies else "snippet"
+        page = self._call("GET", DATA + "commentThreads", {"part": parts, "textFormat": "plainText", **which})
         found = []
         for item in page.get("items", []):
             thread = item["snippet"]
-            s = thread["topLevelComment"]["snippet"]
-            found.append(
-                Comment(
-                    author=s.get("authorDisplayName", ""),
-                    at=s.get("publishedAt", ""),
-                    likes=int(s.get("likeCount", 0)),
-                    text=s.get("textDisplay", ""),
-                    replies=int(thread.get("totalReplyCount", 0)),
-                )
-            )
+            first = Comment.from_item(thread["topLevelComment"])
+            many = int(thread.get("totalReplyCount", 0))
+            some = tuple(Comment.from_item(c) for c in item.get("replies", {}).get("comments", ()))
+            if replies and many > len(some):  # at most five come along
+                some = tuple(self._comments({"parentId": first.id, "maxResults": "100"}))
+            video = str(thread.get("videoId", ""))
+            found.append(replace(first, video_id=video, many_replies=many, replies=some))
         return found
+
+    def _comments(self, which: Mapping[str, str]) -> list[Comment]:
+        page = self._call("GET", DATA + "comments", {"part": "snippet", "textFormat": "plainText", **which})
+        return [Comment.from_item(c) for c in page.get("items", [])]
 
     def daily(self, days: int, video_id: str | None, today: date) -> list[dict[str, Any]]:
         """Views, minutes watched and new subscribers for each day. YouTube is two or three days behind."""
@@ -424,6 +435,20 @@ class YouTube:
         params = {"videoId": video.id, "uploadType": "media"}
         self._call("POST", UPLOAD + "thumbnails/set", params, jpeg, {"Content-Type": "image/jpeg"})
         return video.id
+
+    def write_comment(self, video: Video, text: str, thread: str) -> str:
+        """A new comment under the user's own video, or in a thread there an answer. Gives back its id."""
+        words = {"textOriginal": text}
+        if thread:
+            made = self._call(
+                "POST", DATA + "comments", {"part": "snippet"}, {"snippet": {"parentId": thread, **words}}
+            )
+        else:
+            body = {"snippet": {"videoId": video.id, "topLevelComment": {"snippet": words}}}
+            made = self._call("POST", DATA + "commentThreads", {"part": "snippet"}, body)
+        if not (comment_id := str(made.get("id", ""))):
+            raise NoAnswer("YouTube took the comment and did not name it")
+        return comment_id
 
     def upload(self, film: Film, text: VideoText, *, for_kids: bool, check: Callable[[], None]) -> str:
         """A new video, private in any case, and its id."""

@@ -37,6 +37,7 @@ PATIENCE: Final = 20  # seconds until it has to be visible
 LATE: Final = 3  # what it says to the system if it is not
 LINES_LEAST: Final = 5
 LINES_MOST: Final = 24
+SAID_MOST: Final = 7  # lines of the comment that is answered; the rest can be scrolled to
 CHANGED: Final = ("gone line", "gone word", "new line", "new word", "fresh word")
 NOTES_MOST: Final = 4
 PAD: Final = 8  # above and below a long text; what stands in there is cut off
@@ -65,6 +66,7 @@ class Window:
         self.fonts = Fonts(root)
         self._headlines: list[tk.Text] = []
         self._columns: list[tk.Text] = []
+        self._quoted: list[tk.Text] = []
         self._chips: list[Chips] = []
         self._firm: list[tk.Frame] = []  # sheets that cannot scroll, so they have to be there whole
         self._drawn: list[tuple[tk.Label, tk.PhotoImage]] = []
@@ -80,22 +82,7 @@ class Window:
         self._masthead(root)
         self._question(root, proof)
         self._warnings(root, proof)
-        body = tk.Frame(root, bg=look.paper)
-        body.pack(fill="both", expand=True, padx=EDGE, pady=(2, 10))
-        if proof.moving or proof.still:
-            body = self._beside_the_video(body, proof)
-        for picture in proof.pictures:
-            self._picture(self._sheet(body, "Picture", grows=False), picture)
-        show = {"Title": self._title, "Tags": self._tags}
-        show |= dict.fromkeys(("Spoken language", "Visibility"), self._short)
-        if proof.video:  # nothing was there before, so there is nothing to compare
-            show = {"Title": self._new_title, "Tags": self._new_tags}
-        rest = self._new_long if proof.video else self._long
-        for change in proof.changes:
-            sheet = self._sheet(body, change.field, grows=change.field not in show)
-            show.get(change.field, rest)(sheet, change)
-        if proof.words:
-            self._new_long(self._sheet(body, "Description, as it is", grows=True), Change("", "", proof.words), "")
+        self._body(root, proof)
 
         root.bind("<Return>", lambda _: self._refuse())
         root.bind("<Escape>", lambda _: self._refuse())
@@ -197,6 +184,27 @@ class Window:
 
     # --- The changes -------------------------------------------------------------------------------------------------
 
+    def _body(self, root: tk.Tk, proof: Proof) -> None:
+        body = tk.Frame(root, bg=self.look.paper)
+        body.pack(fill="both", expand=True, padx=EDGE, pady=(2, 10))
+        if proof.moving or proof.still:
+            body = self._beside_the_video(body, proof)
+        for picture in proof.pictures:
+            self._picture(self._sheet(body, "Picture", grows=False), picture)
+        show = {"Title": self._title, "Tags": self._tags}
+        show |= dict.fromkeys(("Spoken language", "Visibility"), self._short)
+        if proof.video:  # nothing was there before, so there is nothing to compare
+            show = {"Title": self._new_title, "Tags": self._new_tags}
+        if proof.answers:
+            self._quote(self._sheet(body, "What it answers", grows=False), proof.answers)
+        fresh = proof.video or any(change.field in {"Comment", "Answer"} for change in proof.changes)
+        rest = self._new_long if fresh else self._long
+        for change in proof.changes:
+            sheet = self._sheet(body, change.field, grows=change.field not in show)
+            show.get(change.field, rest)(sheet, change)
+        if proof.words:
+            self._new_long(self._sheet(body, "Description, as it is", grows=True), Change("", "", proof.words), "")
+
     def _sheet(self, body: tk.Frame, name: str, *, grows: bool) -> tk.Frame:
         look = self.look
         self._label(body, name.upper(), self.fonts.label, look.soft).pack(fill="x", pady=(12, 4))
@@ -290,6 +298,16 @@ class Window:
         text.grid(row=1, column=0, sticky="nsew")
         self._scroll_together(sheet, [text])
         self._columns.append(text)
+
+    def _quote(self, sheet: tk.Frame, words: str) -> None:
+        """What somebody else has written. As high as it is, up to a point: it must not push the answer away."""
+        sheet.columnconfigure(0, weight=1)
+        text = self._text(sheet, self.fonts.text)
+        text.insert("end", reveal(words))
+        text.configure(state="disabled")
+        text.grid(row=1, column=0, sticky="nsew")
+        self._scroll_together(sheet, [text])
+        self._quoted.append(text)
 
     def _picture(self, sheet: tk.Frame, picture: Picture) -> None:
         """Side by side, both as large as there is room, drawn from the very bytes that are kept and sent."""
@@ -410,6 +428,8 @@ class Window:
     def _break_lines(self) -> None:
         for headline in self._headlines:
             headline.configure(height=_lines(headline))
+        for quoted in self._quoted:
+            quoted.configure(height=min(_lines(quoted), SAID_MOST))
         for chips in self._chips:
             chips.draw(self._width - self._column - 2 * (EDGE + INSET + 1))
         self.root.after_idle(self._look_around)

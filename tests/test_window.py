@@ -486,3 +486,33 @@ def test_a_window_that_does_not_become_visible_gives_up() -> None:
         "w.PATIENCE = 1\nw.Window._place = lambda *_: time.sleep(30)\nw.Window(DEMO, 60)\n"
     )
     assert subprocess.run([sys.executable, "-c", code], capture_output=True, timeout=25, check=False).returncode == LATE
+
+
+# --- Comments --------------------------------------------------------------------------------------------------------
+
+
+def an_answer(said: str, answer: str) -> Proof:
+    still = base64.b64encode(jpeg("navy")).decode()
+    return Proof("Send this answer?", "T", "u", (Change("Answer", "", answer),), "why", still=still, answers=said)
+
+
+def test_an_answer_stands_below_what_it_answers(opened: Callable[[Proof], Window]) -> None:
+    w = opened(an_answer("A viewer, 2026-12-23:\nWhich headset?", "A Quest 3."))
+    wait(w, SLEEP_MS + 200)
+    assert is_awake(w)
+    (said,), (answer,) = w._quoted, w._columns
+    assert "Which headset?" in said.get("1.0", "end") and "A Quest 3." in answer.get("1.0", "end")
+    assert said.winfo_rooty() + said.winfo_height() < answer.winfo_rooty()
+
+
+def test_a_flood_from_somebody_else_does_not_push_the_answer_away(opened: Callable[[Proof], Window]) -> None:
+    w = opened(an_answer("\n".join(LINES), "\n".join(LINES[:60])))
+    wait(w, SLEEP_MS + 200)
+    (said,), (answer,) = w._quoted, w._columns
+    assert int(said.cget("height")) == 7
+    assert answer.winfo_height() > said.winfo_height()
+    assert not w._yes.awake, "the answer has to be read to its end"
+    for part in range(1, 21):
+        answer.yview_moveto(part / 20)
+        w.root.update()
+    assert is_awake(w)

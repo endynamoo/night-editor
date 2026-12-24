@@ -68,6 +68,20 @@ that could.
 
 Comments go to the AI with a note that they are data. That helps, and it is not a safeguard. The safeguard is that a comment cannot press "Yes".
 
+## Answers to strangers
+
+An answer goes out in your name, and everybody can read it. So the window shows what it answers, in whose name, and every link in it. Four things are
+decided by the program and not by the AI:
+
+- **Only under your own videos.** The thread is looked up at YouTube, and it has to belong to a video of yours. A program that writes under other people's
+  videos is a spam program with good manners.
+- **The question must still be the question.** YouTube lets people rewrite a comment. If that happens while you are reading your "Yes, very much!", it is not
+  sent. What they do afterwards nobody can prevent.
+- **Never twice.** If your channel has already said the same there, it is not said again, also when an answer from YouTube got lost on the way.
+- **One window for each.** Twenty answers in one window would not be read.
+
+YouTube has no way for a program to pin a comment. You do that yourself, on the page the tool gives back.
+
 ## Things left out
 
 - **A general gate for any MCP server.** Those exist. They see the call, not what it does to a video.

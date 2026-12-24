@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0 (2026-12-24)
+
+- **Answers:** `comment_write` writes a comment under one of your own videos, or an answer to one. The window shows what it answers, in whose name it goes out,
+  and every link in it. If the comment is rewritten while you read, nothing is sent.
+- `comments` reads all videos at once, with the answers, and says who is still waiting for one.
+- A hint after an upload that got lost no longer offers an undo that does not exist.
+
 ## 0.2.2 (2026-12-24)
 
 - A window could stay invisible for ever when two captions took a pixel from each other in turn. Nothing was changed then, but nobody could answer. They

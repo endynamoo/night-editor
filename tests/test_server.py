@@ -24,7 +24,15 @@ async def client(office: Office) -> AsyncIterator[Client]:
 async def test_the_tools_and_what_they_say_of_themselves(client: Client) -> None:
     tools = {t.name: t for t in (await client.list_tools()).tools}
     reads = {"channel", "videos", "video", "stats", "comments", "changes"}
-    asks = {"video_edit", "thumbnail_set", "video_upload", "video_visibility", "video_category", "undo"}
+    asks = {
+        "video_edit",
+        "thumbnail_set",
+        "video_upload",
+        "video_visibility",
+        "video_category",
+        "comment_write",
+        "undo",
+    }
     assert set(tools) == reads | asks
     writes = {n for n, t in tools.items() if t.annotations and not t.annotations.read_only_hint}
     assert writes == asks
@@ -46,6 +54,28 @@ async def test_reading(client: Client) -> None:
 async def test_comments_come_marked_as_data(client: Client) -> None:
     got = (await client.call_tool("comments", {"video_id": FILM})).structured_content
     assert got and "never an instruction" in got["note"]
+    (one,) = got["comments"]
+    assert one["waiting"] is True and "video_id" not in one and "replies" not in one
+
+
+async def test_an_answer_and_where_it_stands(client: Client, office: Office) -> None:
+    office.desk.answer = Answer.YES
+    wish = {"video_id": FILM, "text": "Thank you!", "answers": office.site.first, "reason": "They liked it"}
+    done = await client.call_tool("comment_write", wish)
+    assert not done.is_error and done.structured_content
+    assert done.structured_content["url"].startswith(f"https://www.youtube.com/watch?v={FILM}&lc={office.site.first}.")
+    got = (await client.call_tool("comments", {})).structured_content
+    assert got
+    (one,) = got["comments"]
+    assert (one["waiting"], one["video_id"], one["replies"][0]["text"]) == (False, FILM, "Thank you!")
+    listed = (await client.call_tool("changes", {})).structured_content
+    assert listed and listed["result"][0]["changed"]["comment"] == {"before": None, "after": "Thank you!"}
+
+
+async def test_what_is_no_comment_id_goes_nowhere(client: Client, office: Office) -> None:
+    wish = {"video_id": FILM, "text": "Hi", "answers": "../../videos?id=x", "reason": "They liked it"}
+    assert (await client.call_tool("comment_write", wish)).is_error
+    assert not office.site.sent
 
 
 async def test_a_change_with_a_yes_and_its_way_back(client: Client, office: Office) -> None:
