@@ -294,6 +294,7 @@ class Editor:
         check: Callable[[], None],
         *,
         for_kids: bool = False,
+        category: str | None = None,
     ) -> Done:
         """A new video, private. Who may see it is another question, asked by itself."""
         self._may_write()
@@ -301,6 +302,8 @@ class Editor:
         with self._turn(check):
             newest = self.youtube.videos(1)  # what is the same for all videos of a channel comes from there
             kept = {"categoryId": "22"} | (dict(newest[0].text.kept) if newest else {})
+            if category is not None:
+                kept["categoryId"] = next(k for k, name in CATEGORIES.items() if name == category)
             new = replace(text, kept=kept).with_a_spoken_language()
             if problems := new.problems():
                 raise Refused("YouTube would not take this: " + "; ".join(problems))
@@ -314,7 +317,7 @@ class Editor:
                 after={"file": film.path.name, "sha256": film.sha256, **new.to_snippet()},
                 is_still=lambda: True,  # the file is looked at while it is sent, up to its last byte
                 write=lambda: self.youtube.upload(film, new, for_kids=for_kids, check=check),
-                is_done=lambda now: now.text == new and now.privacy == "private",
+                is_done=lambda now: now.text.reads_as(new) and now.privacy == "private",
             )
             return self._carry_out(plan, check)
 
@@ -383,7 +386,7 @@ class Editor:
             after=new.to_snippet(),
             is_still=lambda: self._is_still(video, lambda now: now.text == video.text),
             write=lambda: self.youtube.write_text(video, new),
-            is_done=lambda now: now.text == new,
+            is_done=lambda now: now.text.reads_as(new),
         )
         return self._carry_out(plan, check)
 
@@ -485,9 +488,10 @@ class Editor:
                 "the user, and read it again in a minute"
             )
         self.ledger.append("not as approved", **about)
+        way_out = "offer to undo it" if plan.video else "say that they can delete it in YouTube Studio"
         raise Refused(
             f"YouTube took change {cutting.id}, but the video {after.id} does not read as approved. Tell the user, "
-            "show them the video as it is now, and offer to undo it"
+            f"show them the video as it is now, and {way_out}"
         )
 
     def _read_back(self, video_id: str, is_done: Callable[[Video], bool]) -> tuple[Video | None, bool]:

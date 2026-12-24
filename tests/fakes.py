@@ -137,6 +137,7 @@ class FakeYouTube:
         self.version[NEW] = 1
         if self.garble:
             self.garble(self.videos[NEW]["status"])
+        self.videos[NEW]["snippet"]["tags"] = sorted(body["snippet"]["tags"])  # as the real one does
         if self.lose_the_answer:
             raise NoAnswer("the line broke at the very end of the upload")
         return Reply(200, {"id": NEW})

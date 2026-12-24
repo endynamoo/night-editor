@@ -6,7 +6,7 @@ import hashlib
 import json
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 import pytest
 from requests import ConnectionError as NoNet
@@ -17,11 +17,12 @@ from night_editor.editor import Refused
 from night_editor.files import FileError
 from night_editor.film import Film, look_at
 from night_editor.proof import Proof
-from night_editor.youtube import UPLOAD, NoAnswer, Reply, VideoText, YouTubeError
+from night_editor.server import Category
+from night_editor.youtube import CATEGORIES, UPLOAD, NoAnswer, Reply, VideoText, YouTubeError
 from tests.conftest import Office
 from tests.fakes import NEW, box, mp4, nobody_leaves
 
-TEXT = VideoText("A new film", "With a line.\n\nhttps://example.com", ("vr", "sword"))
+TEXT = VideoText("A new film", "With a line.\n\nhttps://example.com", ("vr", "sword"))  # not in YouTube's order
 
 
 @pytest.fixture
@@ -67,6 +68,18 @@ def test_made_for_kids_is_shown(office: Office, file: Path) -> None:
     proof = office.desk.asked[0]
     assert proof.video and proof.video.settings.endswith("\u00b7 made for kids")
     assert office.site.uploads[0][1]["status"]["selfDeclaredMadeForKids"] is True
+
+
+def test_a_category_can_be_named_and_is_shown(office: Office, file: Path) -> None:
+    office.desk.answer = Answer.YES
+    office.editor.upload(str(file), TEXT, "why", nobody_leaves, category="Science & Technology")
+    proof = office.desk.asked[0]
+    assert proof.video and proof.video.settings.startswith("Science & Technology")
+    assert office.site.uploads[0][1]["snippet"]["categoryId"] == "28"
+
+
+def test_all_categories_a_model_can_name_are_known() -> None:
+    assert set(get_args(Category)) == set(CATEGORIES.values())
 
 
 def test_a_video_that_is_not_private_after_all_is_said(office: Office, file: Path) -> None:

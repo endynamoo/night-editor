@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import asdict
 from datetime import date
 from functools import wraps
-from typing import Annotated, Any, Final, ParamSpec, TypeVar
+from typing import Annotated, Any, Final, Literal, ParamSpec, TypeVar
 
 from anyio import from_thread
 from mcp.server import MCPServer
@@ -90,6 +90,24 @@ def _change(cutting: Cutting) -> dict[str, Any]:
         changed[field] = {"before": before, "after": after}
     return {"id": cutting.id, "at": cutting.at, "video_id": cutting.video_id, "changed": changed}
 
+
+Category = Literal[
+    "Film & Animation",
+    "Autos & Vehicles",
+    "Music",
+    "Pets & Animals",
+    "Sports",
+    "Travel & Events",
+    "Gaming",
+    "People & Blogs",
+    "Comedy",
+    "Entertainment",
+    "News & Politics",
+    "Howto & Style",
+    "Education",
+    "Science & Technology",
+    "Nonprofits & Activism",
+]
 
 P = ParamSpec("P")
 R = TypeVar("R")
@@ -195,12 +213,14 @@ def build(editor: Editor, today: Callable[[], date] = date.today) -> MCPServer:
         reason: Reason,
         description: str = "",
         tags: Annotated[list[str] | None, Field(description="Single words or short phrases")] = None,
+        category: Annotated[Category | None, Field(description="Without it that of the newest video")] = None,
         made_for_kids: bool = False,
     ) -> dict[str, Any]:
         """Uploads a file as a new video. It is always private: nobody but the user can see it. The user sees the file,
         title, description and tags first and decides. A large file takes minutes."""
         text = VideoText(title, description, tuple(tags or ()))
-        return _done(editor.upload(file, text, reason, from_thread.check_cancelled, for_kids=made_for_kids))
+        check = from_thread.check_cancelled
+        return _done(editor.upload(file, text, reason, check, for_kids=made_for_kids, category=category))
 
     @server.tool(title="Changes so far", annotations=_READ)
     @_plain

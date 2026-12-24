@@ -127,6 +127,10 @@ class VideoText:
     def words(self) -> tuple[str, str, tuple[str, ...]]:
         return self.title, self.description, self.tags
 
+    def reads_as(self, other: VideoText) -> bool:
+        """YouTube keeps the tags in an order of its own."""
+        return replace(self, tags=tuple(sorted(self.tags))) == replace(other, tags=tuple(sorted(other.tags)))
+
     @property
     def spoken(self) -> str:
         return self.kept.get("defaultAudioLanguage", "")
