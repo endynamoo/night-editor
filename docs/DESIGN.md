@@ -10,7 +10,10 @@
 4. **Look again.** Is the video still what was shown? Somebody may have edited it on their phone.
 5. **Keep the old text** in the archive, on the disk, before anything is sent.
 6. **Write**, with the version YouTube gave us (`If-Match`). That closes the gap between step 4 and now.
-7. **Read back and compare.** YouTube drops some tags without a word. If the result is not what was approved, the AI is told to say so.
+7. **Read back and compare.** If the result is not what was approved, the AI is told to say so.
+
+Step 7 earned its place on the first real change: the video had no spoken language, and YouTube had filled in "en-US" without a word. Now Night Editor names
+one itself, the language of the title, and shows it in the window like any other change.
 
 ## The window is a program of its own
 
