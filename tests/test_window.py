@@ -123,7 +123,7 @@ def test_in_a_narrow_window_titles_and_tags_break_and_stay_whole(opened: Callabl
     w = opened(Proof("Change?", "T", "u", (title, Change("Tags", FEW, FEW + "\nnew")), "why"))
     wide = [s.winfo_reqheight() for s in w._firm]
     w.root.minsize(300, 200)
-    w.root.geometry("500x1200")  # narrow with the letters of any system
+    w.root.geometry(f"{int(w.root.winfo_width() * 0.55)}x1200")  # its first width goes by the size of the letters
     wait(w, 300)
     narrow = [s.winfo_reqheight() for s in w._firm]
     assert all(n > m for n, m in zip(narrow, wide, strict=True))
