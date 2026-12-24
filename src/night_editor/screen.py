@@ -108,7 +108,7 @@ class Screen(tk.Frame):
         """After the first picture this is only the end of the projector, and what stands there stays."""
         self.after_cancel(self._next)
         if not self.settled:
-            self._projector.kill()
+            self._end()
             self.bar.delete("all")
             self.bar.create_text(0, 0, anchor="nw", text=NOTHING, font=self._font, fill=self._look.lamp)
             self._settle()
@@ -135,6 +135,13 @@ class Screen(tk.Frame):
     def destroy(self) -> None:
         self.after_cancel(self._next)
         self.after_cancel(self._patience)
+        self._end()
+        super().destroy()
+
+    def _end(self) -> None:
+        """Hanging up as well as killing: what we started may only be the starter of the real program."""
+        if (ear := self._projector.stdin) is not None:
+            with suppress(OSError):
+                ear.close()
         self._projector.kill()
         self._projector.wait()
-        super().destroy()

@@ -133,6 +133,25 @@ def test_the_window_itself_never_has_the_code_that_reads_videos() -> None:
     assert said.strip() == "False"
 
 
+def test_a_decoder_that_never_comes_back_does_not_outlive_the_window(tmp_path: Path) -> None:
+    code = (
+        "import sys, os, time, night_editor.projector as p\n"
+        "def busy(*_):\n    print('busy', file=sys.stderr, flush=True)\n    while True: time.sleep(0.01)\n    yield\n"
+        "p.pictures = lambda *a: busy(*a)\np.main()"
+    )
+    path = real_film(tmp_path / "x.mp4")
+    process = subprocess.Popen([sys.executable, "-I", "-c", code], stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+    assert process.stdin
+    assert process.stderr
+    letter = {"file": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "width": 16, "height": 9}
+    process.stdin.write(json.dumps(letter).encode() + b"\n")
+    process.stdin.flush()
+    assert process.stderr.readline().strip() == b"busy"
+    process.stdin.close()
+    assert process.wait(10) == 1
+    process.stderr.close()
+
+
 def test_it_ends_when_nobody_looks_any_more(tmp_path: Path, running: list[Projector]) -> None:
     running.append(p := Projector(real_film(tmp_path / "x.mp4"), (160, 90)))
     assert p.picture()

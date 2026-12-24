@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The program that draws the preview ends with the window, whatever a file does to it.
+
 ## 0.2.1 (2026-12-24)
 
 - Python 3.12 or newer. The video library that still runs on 3.11 comes with an older FFmpeg.
