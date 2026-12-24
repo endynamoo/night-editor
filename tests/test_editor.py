@@ -93,6 +93,32 @@ def test_a_result_that_is_not_as_approved_is_said(office: Office) -> None:
     assert office.events[-2:] == ["written", "not as approved"]
 
 
+def test_a_spoken_language_that_youtube_would_make_up_is_shown_first(office: Office) -> None:
+    del office.site.videos[FILM]["snippet"]["defaultAudioLanguage"]
+    office.desk.answer = Answer.YES
+
+    done = office.editor.edit_video(FILM, "why", nobody_leaves, title="New")
+
+    shown = {c.field: (c.before, c.after) for c in office.desk.asked[0].changes}
+    assert shown["Spoken language"] == ("not set", "en")
+    assert done.video.text.spoken == "en"
+    assert office.site.writes[0]["snippet"]["defaultAudioLanguage"] == "en"
+
+
+def test_a_missing_spoken_language_alone_is_no_reason_to_ask(office: Office) -> None:
+    del office.site.videos[FILM]["snippet"]["defaultAudioLanguage"]
+    with pytest.raises(Refused, match="nothing would change"):
+        office.editor.edit_video(FILM, "why", nobody_leaves, title="The film")
+
+
+def test_youtube_may_take_a_moment_to_show_a_change(office: Office) -> None:
+    office.desk.answer = Answer.YES
+    office.desk.meanwhile = lambda: setattr(office.site, "late", 3)
+    done = office.editor.edit_video(FILM, "why", nobody_leaves, title="New")
+    assert done.video.text.title == "New"
+    assert 1 <= len(office.waited) <= 3
+
+
 def test_when_the_caller_leaves_nothing_happens(office: Office) -> None:
     class Gone(BaseException): ...
 

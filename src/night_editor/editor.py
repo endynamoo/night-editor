@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import difflib
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Literal
@@ -15,6 +16,7 @@ from night_editor.proof import Change, Proof
 from night_editor.youtube import ChangedMeanwhile, Video, VideoText, YouTube, YouTubeError
 
 REASON_MOST = 300
+READ_BACK_TRIES = 4
 
 _READ_ONLY = (
     "this computer may only read the channel. The user can allow changes in a terminal: night-editor login --write"
@@ -63,6 +65,7 @@ def make_proof(video: Video, after: VideoText, question: str, reason: str) -> Pr
         Change("Title", before.title, after.title),
         Change("Description", before.description, after.description),
         Change("Tags", _tags(before.tags), _tags(after.tags)),
+        Change("Spoken language", before.spoken or "not set", after.spoken or "not set"),
     )
     return Proof(
         question=question,
@@ -74,12 +77,21 @@ def make_proof(video: Video, after: VideoText, question: str, reason: str) -> Pr
 
 
 class Editor:
-    def __init__(self, youtube: YouTube, desk: Desk, ledger: Ledger, archive: Archive, most_a_day: int) -> None:
+    def __init__(
+        self,
+        youtube: YouTube,
+        desk: Desk,
+        ledger: Ledger,
+        archive: Archive,
+        most_a_day: int,
+        pause: Callable[[float], None] = time.sleep,
+    ) -> None:
         self.youtube = youtube
         self.archive = archive
         self.ledger = ledger
         self._desk = desk
         self._most = most_a_day
+        self._pause = pause
 
     def edit_video(
         self,
@@ -126,9 +138,10 @@ class Editor:
     def _change(
         self, tool: str, video: Video, new: VideoText, question: str, reason: str, check: Callable[[], None]
     ) -> Done:
-        proof = make_proof(video, new, question, reason)
-        if not proof.changes:
+        if new.words == video.text.words:
             raise Refused("nothing would change: the video already says that")
+        new = new.with_a_spoken_language()
+        proof = make_proof(video, new, question, reason)
         if problems := new.problems():
             raise Refused("YouTube would not take this: " + "; ".join(problems))
         if (done := self.ledger.count_today("written")) >= self._most:
@@ -162,7 +175,7 @@ class Editor:
             raise
         self.ledger.append("written", **about, change=cutting.id)
 
-        now = self.youtube.video(video.id)
+        now = self._read_back(video.id, new)
         if now.text != new:
             self.ledger.append("not as approved", **about, change=cutting.id)
             raise Refused(
@@ -170,6 +183,16 @@ class Editor:
                 "show them the video as it is now, and offer to undo it"
             )
         return Done(cutting.id, now)
+
+    def _read_back(self, video_id: str, expected: VideoText) -> Video:
+        """YouTube can take a moment to show what it has just accepted."""
+        now = self.youtube.video(video_id)
+        for _ in range(READ_BACK_TRIES):
+            if now.text == expected:
+                break
+            self._pause(1)
+            now = self.youtube.video(video_id)
+        return now
 
 
 def _no(answer: Answer) -> str:

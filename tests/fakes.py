@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -44,6 +45,8 @@ class FakeYouTube:
         self.writes: list[dict[str, Any]] = []
         self.fail_with: Reply | None = None
         self.garble: Callable[[dict[str, Any]], None] | None = None
+        self.before_write: dict[str, Any] | None = None
+        self.late = 0  # so many reads after a write still get the old state
 
     def send(
         self,
@@ -78,12 +81,14 @@ class FakeYouTube:
         video_id = body["id"]
         if headers.get("If-Match", self._etag(video_id)) != self._etag(video_id):
             return Reply(412, {"error": {"message": "Precondition Failed"}})
+        self.before_write = None if not self.late else deepcopy({**self._item_now(video_id)})
         self.writes.append(dict(body))
         old, new = self.videos[video_id]["snippet"], dict(body["snippet"])
         for word in ("title", "description", "tags", "categoryId", "defaultAudioLanguage"):
             old.pop(word, None)
         if self.garble:
             self.garble(new)
+        new.setdefault("defaultAudioLanguage", "en-US")  # as the real one does, whatever is spoken
         self.videos[video_id]["snippet"] = {**old, **new}
         self.version[video_id] += 1
         return Reply(200, self._item(video_id))
@@ -96,6 +101,12 @@ class FakeYouTube:
         return f'"{video_id}-{self.version[video_id]}"'
 
     def _item(self, video_id: str) -> dict[str, Any]:
+        if self.late and self.before_write:
+            self.late -= 1
+            return self.before_write
+        return self._item_now(video_id)
+
+    def _item_now(self, video_id: str) -> dict[str, Any]:
         numbers = {"viewCount": "541", "likeCount": "9", "commentCount": "1"}
         return {"id": video_id, "etag": self._etag(video_id), "statistics": numbers, **self.videos[video_id]}
 

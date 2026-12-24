@@ -56,7 +56,7 @@ class Window:
         self._warnings(root, proof)
         body = tk.Frame(root, bg=look.paper)
         body.pack(fill="both", expand=True, padx=EDGE, pady=(2, 10))
-        show = {"Title": self._title, "Tags": self._tags}
+        show = {"Title": self._title, "Tags": self._tags, "Spoken language": self._short}
         for change in proof.changes:
             long = change.field not in show
             show.get(change.field, self._long)(self._sheet(body, change.field, grows=long), change)
@@ -162,13 +162,19 @@ class Window:
         return sheet
 
     def _title(self, sheet: tk.Frame, change: Change) -> None:
+        self._over_each_other(sheet, change, self.fonts.headline, top=13)
+
+    def _short(self, sheet: tk.Frame, change: Change) -> None:
+        self._over_each_other(sheet, change, self.fonts.text, top=9)
+
+    def _over_each_other(self, sheet: tk.Frame, change: Change, font: tkfont.Font, top: int) -> None:
         """Like a headline, the old one over the new one."""
         sheet.columnconfigure(1, weight=1)
         states = by_words(reveal(change.before), reveal(change.after))
         for i, ((name, side), spans) in enumerate(zip(SIDES, states, strict=True)):
             label = self._label(sheet, name, self.fonts.small, self.look.soft, self.look.sheet)
-            label.grid(row=i, column=0, sticky="nw", padx=(14, 4), pady=(13, 0))
-            text = self._text(sheet, self.fonts.headline)
+            label.grid(row=i, column=0, sticky="nw", padx=(14, 4), pady=(top, 0))
+            text = self._text(sheet, font)
             self._write(text, spans, side)
             text.configure(state="disabled")
             text.grid(row=i, column=1, sticky="ew")

@@ -87,6 +87,21 @@ class VideoText:
     def to_snippet(self) -> dict[str, Any]:
         return {"title": self.title, "description": self.description, "tags": list(self.tags), **self.kept}
 
+    @property
+    def words(self) -> tuple[str, str, tuple[str, ...]]:
+        return self.title, self.description, self.tags
+
+    @property
+    def spoken(self) -> str:
+        return self.kept.get("defaultAudioLanguage", "")
+
+    def with_a_spoken_language(self) -> VideoText:
+        """A video without one is given "en-US" by YouTube on every update, whatever is spoken in it. So we name one
+        ourselves, the language of the title, and it can be shown before it happens."""
+        if self.spoken:
+            return self
+        return replace(self, kept={**self.kept, "defaultAudioLanguage": self.kept.get("defaultLanguage", "en-US")})
+
     def with_words_of(self, other: VideoText) -> VideoText:
         return replace(self, title=other.title, description=other.description, tags=other.tags)
 
