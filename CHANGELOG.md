@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.2 (2026-12-24)
+
+- A window could stay invisible for ever when two captions took a pixel from each other in turn. Nothing was changed then, but nobody could answer. They
+  no longer ask for room, and a window that is not visible after 20 seconds gives up and says so.
+- The program that draws the preview ends with the window, whatever a file does to it.
+
 ## 0.2.1 (2026-12-24)
 
 - Python 3.12 or newer. The video library that still runs on 3.11 comes with an older FFmpeg.

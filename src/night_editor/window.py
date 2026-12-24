@@ -14,6 +14,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 import tkinter as tk
 from collections.abc import Callable
@@ -32,6 +33,8 @@ from night_editor.screen import Screen
 from night_editor.text import Fold, Row, Span, by_words, folded, reveal, side_by_side
 
 SLEEP_MS: Final = 1200
+PATIENCE: Final = 20  # seconds until it has to be visible
+LATE: Final = 3  # what it says to the system if it is not
 LINES_LEAST: Final = 5
 LINES_MOST: Final = 24
 CHANGED: Final = ("gone line", "gone word", "new line", "new word", "fresh word")
@@ -54,6 +57,9 @@ class Window:
         self.look = look = edition or (NIGHT if system_is_dark() else DAY)
         self.root = root = _open()
         root.attributes("-alpha", 0.0)  # until everything is in its place
+        late = threading.Timer(PATIENCE, os._exit, (LATE,))  # nobody can answer what they cannot see
+        late.daemon = True
+        late.start()
         root.title("Night Editor")
         root.configure(bg=look.paper)
         self.fonts = Fonts(root)
@@ -95,6 +101,7 @@ class Window:
         root.bind("<Escape>", lambda _: self._refuse())
         root.protocol("WM_DELETE_WINDOW", self._refuse)
         self._place(root)
+        late.cancel()
         self._note_changes()
         root.bind("<Configure>", self._resized)
         root.after(SLEEP_MS, self._wake)
@@ -111,7 +118,10 @@ class Window:
         return tk.Label(parent, text=text, font=font, fg=ink, bg=paper, justify="left", anchor="w")
 
     def _wrapped(self, parent: tk.Misc, text: str, font: tkfont.Font, color: str = "", bg: str = "") -> tk.Label:
+        """Lines as long as there is room. It asks for no room itself (`width=1`): two of these side by side once took a
+        pixel from each other in turn, for ever, and the window never got as far as being visible."""
         label = self._label(parent, text, font, color, bg)
+        label.configure(width=1)
         label.bind("<Configure>", lambda e: label.configure(wraplength=max(200, e.width - 4)))
         return label
 

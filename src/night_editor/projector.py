@@ -42,6 +42,7 @@ class Jumps:
             number, to = line.split()
             self.to = float(to)
             self.number = int(number)  # last: whoever sees it finds the place as well
+        os._exit(1)  # the window is gone. A file that keeps the decoder busy for ever must not outlive it
 
 
 def pictures(file: BinaryIO, width: int, height: int, jumps: Jumps) -> Iterator[tuple[int, float, bytes]]:
