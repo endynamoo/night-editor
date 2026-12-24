@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from night_editor.film import look_at
-from night_editor.projector import HEAD
+from night_editor.projector import HEAD, PICTURES
 from tests.fakes import mp4, real_film, with_a_cover
 
 
@@ -114,6 +114,11 @@ def test_a_picture_that_stands_for_long_is_there_all_the_time(tmp_path: Path, ru
         _, at, (red, green, blue) = picture
         assert abs(at - to) < 1
         assert red > green > blue, "the orange one"
+        for n in range(1, 20):
+            following = p.picture()
+            assert following
+            assert following[2] == picture[2], "and it stays"
+            assert abs(following[1] - at - n / PICTURES) < 0.01
 
 
 def test_the_window_itself_never_has_the_code_that_reads_videos() -> None:
