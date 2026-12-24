@@ -28,7 +28,7 @@ class Cutting:
 class Archive:
     def __init__(self, folder: Path) -> None:
         self.folder = folder
-        folder.mkdir(parents=True, exist_ok=True)
+        folder.mkdir(parents=True, exist_ok=True, mode=0o700)
 
     def keep(self, video_id: str, before: dict[str, Any], after: dict[str, Any]) -> Cutting:
         """On the disk, whole, before anything is changed on the channel."""

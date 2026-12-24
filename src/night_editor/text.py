@@ -9,7 +9,13 @@ from dataclasses import dataclass
 from typing import Literal
 
 _ZWJ = "\u200d"
-_LINK = re.compile(r"(?:https?://|www\.)[^\s<>\"']+", re.IGNORECASE)
+# With a scheme, or a bare name: a site may make a link of `example.com/x` too. Better one warning too many: "a.txt" is
+# one as well, a number like 0.4.0 is not.
+_LINK = re.compile(
+    r"""(?:[a-z][a-z0-9+.-]*://[^\s<>"']+|(?<![\w@.-])(?:[\w-]+\.)+[^\W\d_][\w-]+(?::\d+)?(?:[/?\#][^\s<>"']*)?)""",
+    re.IGNORECASE,
+)
+_HOST = re.compile(r"^(?:[a-z][a-z0-9+.-]*://)?(?:[^/?#@]*@)?([^/?#:]+)", re.IGNORECASE)
 _AFTER_A_LINK = ".,;:!?)]}\u2026"
 _WORD = re.compile(r"\s+|\w+|[^\w\s]")
 _ALIKE = 0.35  # less than this in common, and two lines are not two states of one
@@ -48,6 +54,15 @@ def links(text: str) -> tuple[str, ...]:
     """The links in a text, each once, in their order."""
     found = (m.group(0).rstrip(_AFTER_A_LINK) for m in _LINK.finditer(text))
     return tuple(dict.fromkeys(found))
+
+
+def is_odd(link: str) -> bool:
+    """Whether a link's name can be taken for another: letters that are not plain Latin, their coded form, or a name in
+    front of an @, where the real one comes only after it."""
+    host = _HOST.match(link)
+    name = host.group(1).lower() if host else link
+    authority = link.split("://", 1)[-1].split("/", 1)[0]
+    return not name.isascii() or "xn--" in name or "@" in authority
 
 
 @dataclass(frozen=True, slots=True)

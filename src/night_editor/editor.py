@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import difflib
+import hashlib
+import json
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -17,6 +19,7 @@ from night_editor.youtube import ChangedMeanwhile, Video, VideoText, YouTube, Yo
 
 REASON_MOST = 300
 READ_BACK_TRIES = 4
+ASKS_FOR_A_CHANGE = 2  # so many questions for each change a day allows: nobody is asked until they are tired
 
 _READ_ONLY = (
     "this computer may only read the channel. The user can allow changes in a terminal: night-editor login --write"
@@ -74,6 +77,12 @@ def make_proof(video: Video, after: VideoText, question: str, reason: str) -> Pr
         changes=tuple(c for c in fields if c.before != c.after),
         reason=" ".join(reason.split())[:REASON_MOST],
     )
+
+
+def _wish(video: Video, after: VideoText) -> str:
+    """The same for the same words on the same video, however it is explained."""
+    text = json.dumps([video.id, *after.words], ensure_ascii=True)
+    return hashlib.sha256(text.encode()).hexdigest()
 
 
 class Editor:
@@ -147,7 +156,13 @@ class Editor:
         if (done := self.ledger.count_today("written")) >= self._most:
             raise Refused(f"{done} changes were made today, and the user allows {self._most} a day")
 
-        about = {"tool": tool, "video": video.id, "proof": proof.fingerprint}
+        wish = _wish(video, new)
+        if self.ledger.happened_today("answered", wish=wish, answer=Answer.NO.value):
+            raise Refused("the user has said no to this very change today. It is not asked again")
+        if (asked := self.ledger.count_today("asked")) >= self._most * ASKS_FOR_A_CHANGE:
+            raise Refused(f"the user was asked {asked} times today. That is enough for one day")
+
+        about = {"tool": tool, "video": video.id, "proof": proof.fingerprint, "wish": wish}
         self.ledger.append("asked", **about, fields=[c.field for c in proof.changes])
         try:
             answer = self._desk.ask(proof, check)

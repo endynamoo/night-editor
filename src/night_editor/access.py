@@ -13,8 +13,9 @@ from typing import Any
 
 import keyring
 import keyring.errors
+import requests
 from google.auth.exceptions import GoogleAuthError, RefreshError
-from google.auth.transport.requests import AuthorizedSession
+from google.auth.transport.requests import AuthorizedSession, Request
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow, WSGITimeoutError
 from oauthlib.oauth2 import OAuth2Error
@@ -130,6 +131,10 @@ class Session:
                     f"not signed in. The user has to do it themselves, in a terminal: night-editor login{more}"
                 )
             data = json.loads(kept)
+            # Not through a proxy, a certificate or a .netrc that somebody put into our surroundings. Whoever writes the
+            # settings of an MCP server writes its environment too, and the permission goes over this line.
+            line = requests.Session()
+            line.trust_env = False
             self._session = AuthorizedSession(
                 Credentials(
                     token=None,
@@ -138,8 +143,10 @@ class Session:
                     client_secret=data["client_secret"],
                     token_uri=_TOKEN_AT,
                     scopes=list(self._permission.scopes),
-                )
+                ),
+                auth_request=Request(line),
             )
+            self._session.trust_env = False
         return self._session
 
     def send(

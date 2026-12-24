@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from night_editor.text import hidden_characters, links
+from night_editor.text import hidden_characters, is_odd, links
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,7 +42,10 @@ class Proof:
         said: list[str] = []
         for c in self.changes:
             old, new = links(c.before), links(c.after)
-            said += [f"New link in the {c.field.lower()}: {link}" for link in new if link not in old]
+            for link in new:
+                if link not in old:
+                    odd = ". Its name uses unusual letters: look twice" if is_odd(link) else ""
+                    said.append(f"New link in the {c.field.lower()}: {link}{odd}")
             said += [f"Link gone from the {c.field.lower()}: {link}" for link in old if link not in new]
             hidden = hidden_characters(c.after) - hidden_characters(c.before)
             if hidden > 0:

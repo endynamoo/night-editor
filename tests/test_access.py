@@ -184,3 +184,16 @@ def test_an_answer_is_passed_on_and_no_other_address_is_followed(store: Store, m
     assert (reply.status, reply.body) == (200, {"items": []})
     assert sent["allow_redirects"] is False
     assert sent["timeout"]
+
+
+def test_nobody_can_put_a_proxy_in_between(store: Store, monkeypatch: pytest.MonkeyPatch) -> None:
+    store.set_password(
+        "night-editor", "read", json.dumps({"refresh_token": TOKEN, "client_id": "id", "client_secret": "s"})
+    )
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:9")
+    monkeypatch.setenv("REQUESTS_CA_BUNDLE", "mine.pem")
+    session = Session(Permission.READ)._open()
+    for line in (session, session._auth_request.session):
+        settings = line.merge_environment_settings(DATA, {}, None, None, None)
+        assert not settings["proxies"]
+        assert settings["verify"] is True

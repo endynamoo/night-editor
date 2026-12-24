@@ -14,7 +14,7 @@ from night_editor.archive import Archive
 from night_editor.ledger import Ledger, LedgerBroken
 from night_editor.proof import Change, Proof
 from night_editor.settings import BadSettings, Settings, load
-from night_editor.text import Fold, by_words, folded, hidden_characters, links, reveal, side_by_side
+from night_editor.text import Fold, by_words, folded, hidden_characters, is_odd, links, reveal, side_by_side
 from night_editor.youtube import DATA, YouTube, YouTubeError, tags_length
 from tests.fakes import FILM, FakeYouTube
 
@@ -43,9 +43,36 @@ def test_two_texts_that_differ_never_look_the_same_by_hidden_characters(text: st
     assert hidden_characters(text) == 0 or reveal(text) != text
 
 
-def test_links() -> None:
-    text = "See https://a.example/x, www.b.example. (https://a.example/x) and HTTP://C.example/?q=1&r=2!"
-    assert links(text) == ("https://a.example/x", "www.b.example", "HTTP://C.example/?q=1&r=2")
+@pytest.mark.parametrize(
+    ("text", "found"),
+    [
+        ("See https://a.example/x, www.b.example. (https://a.example/x)", ("https://a.example/x", "www.b.example")),
+        ("HTTP://C.example/?q=1&r=2!", ("HTTP://C.example/?q=1&r=2",)),
+        ("get it at evil.com/free?x=1 now", ("evil.com/free?x=1",)),
+        ("evil.com", ("evil.com",)),
+        ("еvil.com and раураl.рф", ("еvil.com", "раураl.рф")),
+        ("discord://join/abc and evil.com:8080/x", ("discord://join/abc", "evil.com:8080/x")),
+        ("version 0.4.0, at 3.5 m. The end.Next", ("end.Next",)),
+        ("0:25 The doors close...", ()),
+    ],
+)
+def test_links(text: str, found: tuple[str, ...]) -> None:
+    assert links(text) == found
+
+
+@pytest.mark.parametrize(
+    ("link", "odd"),
+    [
+        ("https://example.com/ä", False),
+        ("example.com", False),
+        ("https://еxample.com/", True),
+        ("https://xn--xample-2of.com", True),
+        ("https://youtube.com@evil.example/x", True),
+        ("https://evil.example/@name", False),
+    ],
+)
+def test_links_that_can_be_taken_for_others(link: str, odd: bool) -> None:
+    assert is_odd(link) is odd
 
 
 @given(st.text("ab\n", max_size=40), st.text("ab\n", max_size=40))

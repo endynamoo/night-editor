@@ -46,7 +46,7 @@ class Ledger:
     def __init__(self, path: Path, now: Callable[[], datetime] = lambda: datetime.now(UTC)) -> None:
         self.path = path
         self._now = now
-        path.parent.mkdir(parents=True, exist_ok=True)
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         self._lock = FileLock(path.with_suffix(".lock"), timeout=10)
 
     def __iter__(self) -> Iterator[Entry]:
@@ -91,7 +91,13 @@ class Ledger:
                 file.write(line + "\n")
         return entry
 
-    def count_today(self, event: str) -> int:
-        """How often something happened on this day, by the user's clock."""
+    def _today(self) -> Iterator[Entry]:
+        """What is of this day, by the user's clock."""
         today = self._now().astimezone().date()
-        return sum(1 for e in self if e.event == event and datetime.fromisoformat(e.at).astimezone().date() == today)
+        return (e for e in self if datetime.fromisoformat(e.at).astimezone().date() == today)
+
+    def count_today(self, event: str) -> int:
+        return sum(1 for e in self._today() if e.event == event)
+
+    def happened_today(self, event: str, **fields: Any) -> bool:
+        return any(e.event == event and all(e.fields.get(k) == v for k, v in fields.items()) for e in self._today())

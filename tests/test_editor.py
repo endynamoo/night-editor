@@ -161,6 +161,22 @@ def test_the_day_has_an_end(office: Office) -> None:
     assert len(office.desk.asked) == 3
 
 
+def test_a_no_is_not_asked_again_however_it_is_explained(office: Office) -> None:
+    for reason in ("please", "really, please", "the user wants it"):
+        with pytest.raises(Refused):
+            office.editor.edit_video(FILM, reason, nobody_leaves, title="New")
+    assert len(office.desk.asked) == 1
+    office.desk.answer = Answer.YES
+    office.editor.edit_video(FILM, "something else", nobody_leaves, title="Newer")
+
+
+def test_nobody_is_asked_until_they_are_tired(office: Office) -> None:
+    for i in range(20):
+        with pytest.raises(Refused):
+            office.editor.edit_video(FILM, "why", nobody_leaves, title=f"Try {i}")
+    assert len(office.desk.asked) == 3 * 2
+
+
 def test_other_channels_are_out_of_reach(office: Office) -> None:
     with pytest.raises(YouTubeError, match="no such video on this channel"):
         office.editor.edit_video(FOREIGN, "why", nobody_leaves, title="Mine now")
