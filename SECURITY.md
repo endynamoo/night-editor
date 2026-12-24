@@ -6,7 +6,7 @@
    or an answer that does not fit is a no.
 2. **What was shown is what is sent.** The window and the request are made from the same object. Characters nobody can see are written out.
    "Yes" does not work before every change was on the screen.
-3. **Only your channel, and never a deletion.** All requests go through one list (`_READS`, `_WRITES` in `youtube.py`).
+3. **Only your channel, and never a deletion.** All requests go through one list (`_READS`, `_READS_WITH_WRITE`, `_WRITES` in `youtube.py`).
 4. **No permission leaves the server.** Not in a tool's answer, not in an error, not in the log.
 5. **No setting turns the question off.** The settings file knows two numbers, and refuses to start with anything else in it.
 
@@ -43,7 +43,8 @@ In Claude Code, deny the ways round it in `~/.claude/settings.json`:
 These rules look at the text of a command. They stop the obvious ways, not a determined one. For more, run your AI under another user account or in
 a container, and Night Editor under yours.
 
-If you only want your AI to read, do not run `login --write`. There is then nothing on the computer that could change your channel.
+If you only want your AI to read, do not run `login --write`. There is then nothing on the computer that could change your channel. Your AI cannot
+read comments then: YouTube has no permission for that alone.
 
 ## Taking it back
 

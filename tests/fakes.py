@@ -29,9 +29,11 @@ def snippet(channel: str, title: str) -> dict[str, Any]:
 
 
 class FakeYouTube:
-    """Both permissions in one. As the real one does, an update CLEARS every word that is not sent along."""
+    """As strict as the real one: an update CLEARS every word that is not sent along, and with the permission to read
+    (`may_write=False`) there are neither changes nor comments."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, may_write: bool = True) -> None:
+        self.may_write = may_write
         self.videos: dict[str, dict[str, Any]] = {
             FILM: {"snippet": snippet(MINE, "The film"), "status": {"privacyStatus": "public"}},
             SECRET: {"snippet": snippet(MINE, "Not out yet"), "status": {"privacyStatus": "private"}},
@@ -52,6 +54,8 @@ class FakeYouTube:
         headers: Mapping[str, str],
     ) -> Reply:
         self.sent.append((method, url))
+        if not self.may_write and (method != "GET" or url == DATA + "commentThreads"):
+            return Reply(403, {"error": {"message": "Request had insufficient authentication scopes."}})
         match (method, url.removeprefix(DATA)):
             case ("GET", "channels"):
                 return Reply(200, {"items": [self._channel()]})

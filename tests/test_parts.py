@@ -198,13 +198,21 @@ def test_what_is_not_on_the_list_is_not_even_sent(method: str, what: str) -> Non
     assert site.sent == []
 
 
-def test_the_reading_permission_never_carries_a_write() -> None:
-    read, write = FakeYouTube(), FakeYouTube()
+def test_each_permission_does_only_its_own() -> None:
+    read, write = FakeYouTube(may_write=False), FakeYouTube()
     youtube = YouTube(read, write)
     video = youtube.video(FILM)
     youtube.write_text(video, video.text)
+    assert youtube.comments(FILM, 5)
     assert {m for m, _ in read.sent} == {"GET"}
-    assert {m for m, _ in write.sent} == {"PUT"}
+    assert write.sent == [("PUT", DATA + "videos"), ("GET", DATA + "commentThreads")]
+
+
+def test_comments_without_the_permission_youtube_wants_for_them() -> None:
+    read = FakeYouTube(may_write=False)
+    with pytest.raises(YouTubeError, match="only to programs that may also change"):
+        YouTube(read).comments(FILM, 5)
+    assert not any("commentThreads" in url for _, url in read.sent)
 
 
 def test_tags_are_counted_as_youtube_counts() -> None:

@@ -32,7 +32,8 @@ the *change* instead of the command, and did not find it. What is easy to get wr
 ## The tools
 
 `channel`, `videos`, `video`, `stats`, `comments` and `changes` only read. `video_edit` changes title, description and tags, `undo` takes a
-change back, and both ask you. That is all for now. [What comes next](#what-comes-next).
+change back, and both ask you. (For `comments` YouTube wants the permission to change things, although they are only read. Without it, everything
+else still works.) That is all for now. [What comes next](#what-comes-next).
 
 ## Try the window
 

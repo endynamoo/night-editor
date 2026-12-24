@@ -15,10 +15,15 @@ from night_editor.errors import NightEditorError
 DATA: Final = "https://youtube.googleapis.com/youtube/v3/"
 ANALYTICS: Final = "https://youtubeanalytics.googleapis.com/v2/"
 
-_READS: Final = frozenset(
-    {DATA + "channels", DATA + "videos", DATA + "playlistItems", DATA + "commentThreads", ANALYTICS + "reports"}
-)
+_READS: Final = frozenset({DATA + "channels", DATA + "videos", DATA + "playlistItems", ANALYTICS + "reports"})
+# YouTube wants the permission to change things for this one, even though it only reads.
+_READS_WITH_WRITE: Final = frozenset({DATA + "commentThreads"})
 _WRITES: Final = frozenset({("PUT", DATA + "videos")})
+
+_COMMENTS_NEED_MORE: Final = (
+    "YouTube shows comments only to programs that may also change the channel. If the user wants that, they can allow "
+    "it in a terminal: night-editor login --write. Night Editor still asks before every change"
+)
 
 TITLE_MOST: Final = 100
 DESCRIPTION_MOST: Final = 5000
@@ -176,6 +181,10 @@ class YouTube:
     ) -> Mapping[str, Any]:
         if method == "GET" and url in _READS:
             transport = self._read
+        elif method == "GET" and url in _READS_WITH_WRITE:
+            if self._write is None:
+                raise YouTubeError(_COMMENTS_NEED_MORE)
+            transport = self._write
         elif (method, url) in _WRITES:
             if self._write is None:
                 raise YouTubeError("this computer may only read the channel")
