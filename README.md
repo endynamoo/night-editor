@@ -105,8 +105,8 @@ permissions.
 
 | | Tokens |
 |---|---|
-| **Being there, in a session where you do not use it** (Claude Code loads the tools only when it needs them) | **391** |
-| All eight tools, in a program that always loads everything | 2,596 |
+| **Being there, in a session where you do not use it** (Claude Code loads the tools only when it needs them) | **450** |
+| All twelve tools, in a program that always loads everything | 3,979 |
 | Reading a video with a description of 2,000 characters | about 1,000 |
 | The ten newest videos with their numbers | about 860 |
 | 28 days of statistics | about 460 |
