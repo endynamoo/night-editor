@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 (not released)
+## 0.1.0 (2026-12-24)
 
 - Reading: channel, videos, statistics day by day, comments.
 - Changing title, description and tags, each time after a yes in the window. Undo.
