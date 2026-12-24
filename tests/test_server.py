@@ -23,9 +23,19 @@ async def client(office: Office) -> AsyncIterator[Client]:
 
 async def test_the_tools_and_what_they_say_of_themselves(client: Client) -> None:
     tools = {t.name: t for t in (await client.list_tools()).tools}
-    assert set(tools) == {"channel", "videos", "video", "stats", "comments", "changes", "video_edit", "undo"}
+    assert set(tools) == {
+        "channel",
+        "videos",
+        "video",
+        "stats",
+        "comments",
+        "changes",
+        "video_edit",
+        "thumbnail_set",
+        "undo",
+    }
     writes = {n for n, t in tools.items() if t.annotations and not t.annotations.read_only_hint}
-    assert writes == {"video_edit", "undo"}
+    assert writes == {"video_edit", "thumbnail_set", "undo"}
     assert not any("delete" in n or "approve" in n for n in tools)
 
 

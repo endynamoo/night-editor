@@ -177,6 +177,16 @@ def build(editor: Editor, today: Callable[[], date] = date.today) -> MCPServer:
         )
         return _done(done)
 
+    @server.tool(title="Change a video's picture", annotations=_CHANGE)
+    @_plain
+    def thumbnail_set(
+        video_id: VideoId,
+        file: Annotated[str, Field(description="The whole path of a PNG, JPEG or WebP on this computer, best 16:9")],
+        reason: Reason,
+    ) -> dict[str, Any]:
+        """Gives a video another picture (thumbnail), a Short too. The user sees the old and the new one and decides."""
+        return _done(editor.set_picture(video_id, file, reason, from_thread.check_cancelled))
+
     @server.tool(title="Changes so far", annotations=_READ)
     @_plain
     def changes(many: Annotated[int, Field(ge=1, le=50)] = 10) -> list[dict[str, Any]]:
@@ -189,7 +199,7 @@ def build(editor: Editor, today: Callable[[], date] = date.today) -> MCPServer:
         reason: Reason,
         change_id: Annotated[str | None, Field(description="From `changes`; without it the last one")] = None,
     ) -> dict[str, Any]:
-        """Puts back the words a change replaced. The user is asked, as for any change."""
+        """Puts back the words or the picture a change replaced. The user is asked, as for any change."""
         return _done(editor.undo(change_id, reason, from_thread.check_cancelled))
 
     return server

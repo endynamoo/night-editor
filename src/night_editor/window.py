@@ -8,17 +8,22 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import sys
 import time
 import tkinter as tk
 from datetime import datetime
+from io import BytesIO
 from tkinter import font as tkfont
 from typing import Final
 
+from PIL import Image
+
 from night_editor.look import DAY, NIGHT, Edition, dark_title_bar, sharp, system_is_dark
 from night_editor.parts import Button, Chips, Fonts
-from night_editor.proof import Change, Proof
+from night_editor.picture import KINDS
+from night_editor.proof import Change, Picture, Proof
 from night_editor.text import Fold, Row, Span, by_words, folded, reveal, side_by_side
 
 SLEEP_MS: Final = 1200
@@ -30,6 +35,7 @@ PAD: Final = 8  # above and below a long text; what stands in there is cut off
 SIDES: Final = (("Before", "gone"), ("After", "new"))
 EDGE: Final = 28
 INSET: Final = 14
+PICTURE_HIGH: Final = 300
 
 
 class Window:
@@ -47,6 +53,7 @@ class Window:
         self._columns: list[tk.Text] = []
         self._chips: list[Chips] = []
         self._firm: list[tk.Frame] = []  # sheets that cannot scroll, so they have to be there whole
+        self._drawn: list[tuple[tk.Label, tk.PhotoImage]] = []
         # For each column the changed characters that were not on the screen yet, by their number. None: not looked for
         # yet, which is not the same as none.
         self._unseen: list[set[int]] | None = None
@@ -59,6 +66,8 @@ class Window:
         self._warnings(root, proof)
         body = tk.Frame(root, bg=look.paper)
         body.pack(fill="both", expand=True, padx=EDGE, pady=(2, 10))
+        for picture in proof.pictures:
+            self._picture(self._sheet(body, "Picture", grows=False), picture)
         show = {"Title": self._title, "Tags": self._tags, "Spoken language": self._short}
         for change in proof.changes:
             long = change.field not in show
@@ -188,6 +197,23 @@ class Window:
             text.bind("<Configure>", lambda _: self.root.after_idle(self._break_lines))
             self._headlines.append(text)
 
+    def _picture(self, sheet: tk.Frame, picture: Picture) -> None:
+        """Side by side, both as large as there is room, drawn from the very bytes that are kept and sent."""
+        look = self.look
+        sheet.columnconfigure((0, 1), weight=1, uniform="half")
+        wide = (_width(self.root) - 2 * EDGE - 5 * INSET) // 2
+        high = round(PICTURE_HIGH * self.root.winfo_fpixels("1i") / 96)
+        sides = ((picture.before, picture.about_before), (picture.after, picture.about_after))
+        for column, ((name, _), (data, about)) in enumerate(zip(SIDES, sides, strict=True)):
+            label = self._label(sheet, name, self.fonts.small, look.soft, look.sheet)
+            label.grid(row=0, column=column, sticky="w", padx=INSET, pady=(8, 4))
+            drawn = _photo(self.root, data, wide, high)
+            place = tk.Label(sheet, image=drawn, bg=look.sheet, borderwidth=0)
+            place.grid(row=1, column=column, sticky="nw", padx=INSET)
+            self._drawn.append((place, drawn))
+            words = self._wrapped(sheet, reveal(about), self.fonts.small, look.soft, look.sheet)
+            words.grid(row=2, column=column, sticky="ew", padx=INSET, pady=(4, 10))
+
     def _tags(self, sheet: tk.Frame, change: Change) -> None:
         before, after = ([t for t in s.split("\n") if t] for s in (change.before, change.after))
         chips = Chips(sheet, self.look, self.fonts.text, before, after)
@@ -300,6 +326,7 @@ class Window:
         self._looking = True  # the next line can lead back here
         self.root.update_idletasks()  # until then, parts can still have the size they had before
         settled = all(_lines(h) <= int(h.cget("height")) for h in self._headlines)  # at the width they have now
+        settled = settled and all(p.winfo_width() >= d.width() for p, d in self._drawn)
         self._looking = False
         foot = self._foot_line.winfo_rooty()
         for text, unseen in zip(self._columns, self._unseen, strict=True):
@@ -365,7 +392,7 @@ class Window:
         """As high as the texts need, now that it is known where their lines break, and never higher than the screen."""
         wide, high = root.winfo_screenwidth(), root.winfo_screenheight()
         unit = root.winfo_fpixels("1i") / 96
-        w, most = min(int(940 * unit), int(wide * 0.92)), int(high * 0.9)
+        w, most = _width(root), int(high * 0.9)
         self._width = w
         root.geometry(f"{w}x{most}+{(wide - w) // 2}+0")
         root.update()
@@ -399,6 +426,20 @@ class Window:
         room = max(0, most - root.winfo_reqheight()) // line
         for text in self._columns:
             text.configure(height=min(wanted, LINES_LEAST + room, LINES_MOST))
+
+
+def _width(root: tk.Tk) -> int:
+    return min(int(940 * root.winfo_fpixels("1i") / 96), int(root.winfo_screenwidth() * 0.92))
+
+
+def _photo(root: tk.Tk, data: str, wide: int, high: int) -> tk.PhotoImage:
+    """A picture no larger than its place. Tk itself cannot read a JPEG."""
+    with Image.open(BytesIO(base64.b64decode(data, validate=True)), formats=KINDS) as image:
+        small = image.convert("RGB")
+    small.thumbnail((wide, high), Image.Resampling.LANCZOS)
+    out = BytesIO()
+    small.save(out, "PNG")
+    return tk.PhotoImage(master=root, data=base64.b64encode(out.getvalue()))
 
 
 def _open() -> tk.Tk:
@@ -465,7 +506,7 @@ def main() -> int:
         proof = Proof.from_mapping(letter["proof"])
         answer = Window(proof, int(letter["seconds"])).ask()
         said = json.dumps({"answer": answer, "token": letter["token"], "proof": proof.fingerprint})
-    except (ValueError, KeyError, TypeError, tk.TclError) as error:
+    except (ValueError, KeyError, TypeError, OSError, Image.DecompressionBombError, tk.TclError) as error:
         print(type(error).__name__, file=sys.stderr)
         return 1
     print(said)

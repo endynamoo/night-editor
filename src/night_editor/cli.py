@@ -60,7 +60,7 @@ def _setup() -> int:
 
 def _serve() -> int:
     # In here: the other commands start faster without them.
-    from night_editor.access import Permission, Session, is_signed_in  # noqa: PLC0415
+    from night_editor.access import Permission, Session, is_signed_in, look  # noqa: PLC0415
     from night_editor.archive import Archive  # noqa: PLC0415
     from night_editor.editor import Editor  # noqa: PLC0415
     from night_editor.server import build  # noqa: PLC0415
@@ -68,7 +68,8 @@ def _serve() -> int:
 
     places = Places.of_this_user()
     settings = load(places.config)
-    youtube = YouTube(Session(Permission.READ), Session(Permission.WRITE) if is_signed_in(Permission.WRITE) else None)
+    write = Session(Permission.WRITE) if is_signed_in(Permission.WRITE) else None
+    youtube = YouTube(Session(Permission.READ), write, look)
     desk = WindowDesk(settings.answer_seconds)
     build(Editor(youtube, desk, Ledger(places.ledger), Archive(places.archive), settings.changes_a_day)).run()
     return 0

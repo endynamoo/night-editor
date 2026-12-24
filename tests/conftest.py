@@ -31,7 +31,9 @@ class Office:
 def office(tmp_path: Path) -> Office:
     waited: list[float] = []
     site, desk, ledger = FakeYouTube(), FakeDesk(), Ledger(tmp_path / "ledger.jsonl")
-    editor = Editor(YouTube(site, site), desk, ledger, Archive(tmp_path / "archive"), most_a_day=3, pause=waited.append)
+    editor = Editor(
+        YouTube(site, site, site.look), desk, ledger, Archive(tmp_path / "archive"), most_a_day=3, pause=waited.append
+    )
     return Office(site, desk, ledger, editor, waited)
 
 

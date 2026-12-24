@@ -5,11 +5,14 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass, field
+from io import BytesIO
 from typing import Any
+
+from PIL import Image
 
 from night_editor.desk import Answer
 from night_editor.proof import Proof
-from night_editor.youtube import DATA, NoAnswer, Reply
+from night_editor.youtube import DATA, UPLOAD, NoAnswer, Reply
 
 MINE, THEIRS = "UC-mine", "UC-somebody-else"
 FILM, SECRET, FOREIGN = "aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc"
@@ -25,8 +28,18 @@ def snippet(channel: str, title: str) -> dict[str, Any]:
         "defaultLanguage": "en",
         "defaultAudioLanguage": "de",
         "publishedAt": "2026-12-22T10:00:00Z",
-        "thumbnails": {"default": {"url": "https://example.com/t.jpg"}},
+        "thumbnails": {  # the largest is named and not there, as it happens on the real one
+            "default": {"url": "https://i.ytimg.com/default.jpg", "width": 120, "height": 90},
+            "fhd": {"url": "https://i.ytimg.com/fhd.jpg", "width": 1920, "height": 1080},
+            "maxres": {"url": "https://i.ytimg.com/maxres.jpg", "width": 1280, "height": 720},
+        },
     }
+
+
+def jpeg(colour: str, size: tuple[int, int] = (1280, 720)) -> bytes:
+    out = BytesIO()
+    Image.new("RGB", size, colour).save(out, "JPEG")
+    return out.getvalue()
 
 
 class FakeYouTube:
@@ -49,18 +62,23 @@ class FakeYouTube:
         self.lose_the_answer = False
         self.deaf = 0  # so many reads after a write get no answer
         self.late = 0  # so many reads after a write still get the old state
+        self.picture = jpeg("navy")
+        self.pictures_sent: list[bytes] = []
 
     def send(
         self,
         method: str,
         url: str,
         params: Mapping[str, str],
-        body: Mapping[str, Any] | None,
+        body: Mapping[str, Any] | bytes | None,
         headers: Mapping[str, str],
     ) -> Reply:
         self.sent.append((method, url))
         if not self.may_write and (method != "GET" or url == DATA + "commentThreads"):
             return Reply(403, {"error": {"message": "Request had insufficient authentication scopes."}})
+        if (method, url) == ("POST", UPLOAD + "thumbnails/set"):
+            assert isinstance(body, bytes)
+            return self._set_picture(params["videoId"], body)
         match (method, url.removeprefix(DATA)):
             case ("GET", "channels"):
                 return Reply(200, {"items": [self._channel()]})
@@ -75,10 +93,23 @@ class FakeYouTube:
             case ("GET", "commentThreads"):
                 return Reply(200, {"items": [self._comment()]})
             case ("PUT", "videos"):
-                assert body is not None
+                assert isinstance(body, Mapping)
                 return self._update(body, headers)
         columns = [{"name": "day"}, {"name": "views"}]
         return Reply(200, {"columnHeaders": columns, "rows": [["2026-12-20", 12], ["2026-12-21", 30]]})
+
+    def look(self, url: str) -> bytes | None:
+        return self.picture if url.endswith("maxres.jpg") else None
+
+    def _set_picture(self, video_id: str, picture: bytes) -> Reply:
+        if self.fail_with:
+            return self.fail_with
+        self.picture = picture
+        self.pictures_sent.append(picture)
+        self.videos[video_id]["contentDetails"] = {"hasCustomThumbnail": True}
+        if self.lose_the_answer:
+            raise NoAnswer("YouTube could not be reached")
+        return Reply(200, {"items": [{}]})
 
     def _update(self, body: Mapping[str, Any], headers: Mapping[str, str]) -> Reply:
         if self.fail_with:

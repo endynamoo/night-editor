@@ -29,6 +29,7 @@ dependencies = [
     "keyring>=25",
     "platformdirs>=4.3",
     "filelock>=3.18",
+    "pillow>=12",
 ]
 
 [project.scripts]

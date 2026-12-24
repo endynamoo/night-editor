@@ -6,6 +6,7 @@ Two of them, so that a computer that only reads holds nothing that could write.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping
 from enum import Enum
 from pathlib import Path
@@ -132,6 +133,30 @@ def is_signed_in(permission: Permission) -> bool:
     return _kept(permission) is not None
 
 
+_PICTURES = re.compile(r"https://i\d{0,2}\.ytimg\.com/[^\s\\]*")
+_PICTURE_MOST = 20 * 1024 * 1024
+
+
+def look(url: str) -> bytes | None:
+    """A picture from the place where YouTube shows them, and from nowhere else. No permission goes along."""
+    if not _PICTURES.fullmatch(url):
+        return None
+    line = requests.Session()
+    line.trust_env = False
+    data = b""
+    try:
+        with line.get(url, timeout=_SECONDS, allow_redirects=False, stream=True) as r:
+            if r.status_code != requests.codes.ok:
+                return None
+            for part in r.iter_content(64 * 1024):
+                data += part
+                if len(data) > _PICTURE_MOST:
+                    return None
+    except RequestException:
+        return None
+    return data
+
+
 class Session:
     """A `Transport` with one permission. Each request looks into the store, so that a `logout` is one at once."""
 
@@ -177,7 +202,7 @@ class Session:
         method: str,
         url: str,
         params: Mapping[str, str],
-        body: Mapping[str, Any] | None,
+        body: Mapping[str, Any] | bytes | None,
         headers: Mapping[str, str],
     ) -> Reply:
         # `from None`: an error of these libraries can carry the request, and that carries the token.
@@ -186,7 +211,8 @@ class Session:
                 method,
                 url,
                 params=dict(params),
-                json=body,
+                json=None if isinstance(body, bytes) else body,
+                data=body if isinstance(body, bytes) else None,
                 headers=dict(headers),
                 timeout=_SECONDS,
                 allow_redirects=False,

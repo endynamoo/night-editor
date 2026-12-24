@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import os
 import random
 import tkinter as tk
@@ -11,8 +12,9 @@ import pytest
 
 from night_editor.cli import DEMO
 from night_editor.look import DAY, NIGHT
-from night_editor.proof import Change, Proof
+from night_editor.proof import Change, Picture, Proof
 from night_editor.window import PAD, SLEEP_MS, Window, _lines, _number, _on_screen
+from tests.fakes import jpeg
 
 pytestmark = pytest.mark.window
 
@@ -282,3 +284,44 @@ def test_a_warning_shows_what_is_hidden_in_a_link_once(opened: Callable[[Proof],
 
     said = next(s for s in words(w.root) if s.startswith("New link"))
     assert said.endswith("https://evil.example/a\u27e8U+200B\u27e9b")
+
+
+# --- Pictures -------------------------------------------------------------------------------------------------------
+
+
+def with_pictures(size: tuple[int, int]) -> Proof:
+    old, new = (base64.b64encode(jpeg(c, size)).decode() for c in ("navy", "orange"))
+    return Proof("Change this video's picture?", "T", "u", (), "why", (Picture(old, new, "Set by you", "from C:\\x"),))
+
+
+@pytest.mark.parametrize("size", [(1920, 1080), (1080, 1920), (700, 700)])
+def test_both_pictures_are_there_whole_and_in_their_shape(
+    opened: Callable[[Proof], Window], size: tuple[int, int]
+) -> None:
+    w = opened(with_pictures(size))
+    wait(w, SLEEP_MS + 200)
+    assert w._yes.awake
+    assert len(w._drawn) == 2
+    for place, drawn in w._drawn:
+        assert place.winfo_width() >= drawn.width() > 100
+        assert place.winfo_height() >= drawn.height() > 100
+        assert abs(drawn.width() / drawn.height() - size[0] / size[1]) < 0.03
+    (red, _, blue), (red2, _, blue2) = (d.get(20, 20) for _, d in w._drawn)
+    assert blue > red
+    assert red2 > blue2
+
+
+def test_yes_sleeps_while_a_picture_is_cut_off(
+    opened: Callable[[Proof], Window], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(tk.Tk, "winfo_screenheight", lambda _: 420)
+    w = opened(with_pictures((1080, 1920)))
+    wait(w, SLEEP_MS + 200)
+    assert not w._yes.awake
+    w.root.minsize(200, 200)
+    w.root.geometry(f"{w.root.winfo_width() // 3}x1300")  # high enough, and too narrow
+    wait(w, 300)
+    assert not w._yes.awake
+    w.root.geometry(f"{w.root.winfo_width() * 3}x1300")
+    wait(w, 300)
+    assert w._yes.awake
