@@ -1,9 +1,10 @@
-# Night Editor
+# Night Editor: an MCP server for YouTube that asks before every change
 
 **Your AI works on your YouTube channel. You are the night editor: nothing goes to print without your yes.**
 
-Night Editor is an [MCP](https://modelcontextprotocol.io) server for Claude Code and other AI programs. The AI can read your channel as it
-likes. When it wants to change something, a window opens on your screen with the old text beside the new one, and waits.
+Night Editor is an [MCP](https://modelcontextprotocol.io) server for Claude Code, Claude Desktop and other AI programs. The AI can read your channel:
+videos, statistics, comments. When it wants to change a title, a description or tags, a window opens on your screen with the old text beside the new
+one, and waits.
 
 ![Three changes one after the other: the window shows old and new text, the pointer presses Yes, and the result is read back](docs/pictures/night-editor.gif)
 

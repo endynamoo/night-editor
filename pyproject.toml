@@ -5,13 +5,13 @@ build-backend = "hatchling.build"
 [project]
 name = "night-editor"
 version = "0.1.0"
-description = "An MCP server for Claude Code that works on your YouTube channel, and asks you before every change."
+description = "An MCP server for YouTube that asks you before every change, in a window your AI cannot answer."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "endynamoo" }]
 requires-python = ">=3.11"
-keywords = ["mcp", "youtube", "claude-code", "human-in-the-loop", "ai-safety"]
+keywords = ["mcp", "mcp-server", "model-context-protocol", "youtube", "youtube-api", "claude", "claude-code", "human-in-the-loop", "ai-safety", "ai-agents"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Environment :: Console",
