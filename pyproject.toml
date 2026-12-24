@@ -30,6 +30,7 @@ dependencies = [
     "platformdirs>=4.3",
     "filelock>=3.18",
     "pillow>=12",
+    "av>=14",
 ]
 
 [project.scripts]

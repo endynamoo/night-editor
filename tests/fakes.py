@@ -7,8 +7,10 @@ from collections.abc import Callable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass, field
 from io import BytesIO
+from pathlib import Path
 from typing import Any
 
+import av
 from PIL import Image
 
 from night_editor.desk import Answer
@@ -58,6 +60,19 @@ def mp4(
     mvhd = bytes(12) + struct.pack(">II", 1000, seconds * 1000) + bytes(80)
     moov = box(b"moov", box(b"mvhd", mvhd), track, box(b"udta", more))
     return box(b"ftyp", b"isom" + bytes(4)) + moov + box(b"mdat", b"the pictures" * 100)
+
+
+def real_film(path: Path, colours: tuple[str, ...] = ("navy", "orange"), size: tuple[int, int] = (320, 180)) -> Path:
+    """A film that plays: one second of each colour."""
+    with av.open(str(path), "w") as film:
+        stream = film.add_stream("mpeg4", rate=30)
+        how = stream.codec_context
+        how.width, how.height, how.pix_fmt = *size, "yuv420p"
+        for colour in colours:
+            for _ in range(30):
+                film.mux(stream.encode(av.VideoFrame.from_image(Image.new("RGB", size, colour))))
+        film.mux(stream.encode())
+    return path
 
 
 def jpeg(colour: str, size: tuple[int, int] = (1280, 720)) -> bytes:

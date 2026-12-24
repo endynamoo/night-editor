@@ -35,10 +35,19 @@ class Picture:
 
 
 @dataclass(frozen=True, slots=True)
+class Moving:
+    """A video file on this computer that the window can show."""
+
+    file: str
+    width: int
+    height: int
+    seconds: int
+
+
+@dataclass(frozen=True, slots=True)
 class NewVideo:
     """A file that would become a video. Then the changes have nothing before them."""
 
-    file: str
     about: str
     settings: str
     remark: str = ""
@@ -73,6 +82,8 @@ class Proof:
     pictures: tuple[Picture, ...] = ()
     video: NewVideo | None = None
     still: str = ""  # the picture of the video it is about, in base64
+    moving: Moving | None = None  # or the video itself
+    words: str = ""  # what it says there now, where that is not what changes
 
     @property
     def fingerprint(self) -> str:
@@ -131,5 +142,9 @@ class Proof:
             reason=str(data["reason"]),
             pictures=tuple(Picture(**{str(k): str(v) for k, v in p.items()}) for p in data.get("pictures", ())),
             still=str(data.get("still", "")),
+            words=str(data.get("words", "")),
+            moving=Moving(str(m["file"]), int(m["width"]), int(m["height"]), int(m["seconds"]))
+            if (m := data.get("moving"))
+            else None,
             video=NewVideo(**{str(k): str(v) for k, v in film.items()}) if (film := data.get("video")) else None,
         )

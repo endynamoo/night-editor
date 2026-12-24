@@ -21,10 +21,11 @@ from filelock import FileLock, Timeout
 from night_editor.archive import Archive, Cutting
 from night_editor.desk import Answer, Desk
 from night_editor.errors import NightEditorError
+from night_editor.files import FileError
 from night_editor.film import Film, look_at
 from night_editor.ledger import Ledger
-from night_editor.picture import Shot, drawn_anew, read
-from night_editor.proof import Change, NewVideo, Picture, Proof
+from night_editor.picture import PictureError, Shot, drawn_anew, read
+from night_editor.proof import Change, Moving, NewVideo, Picture, Proof
 from night_editor.text import hidden_characters
 from night_editor.youtube import CATEGORIES, DESCRIPTION_MOST, NoAnswer, Video, VideoText, YouTube, YouTubeError
 
@@ -173,6 +174,10 @@ def _in_category(video: Video, text: VideoText) -> str:
     return f"{CATEGORIES.get(number, f'category {number}')}{language} \u00b7 {video.text.title}"
 
 
+def _moving(film: Film) -> Moving:
+    return Moving(str(film.path), film.width, film.height, film.seconds)
+
+
 def upload_proof(film: Film, text: VideoText, reason: str, *, for_kids: bool) -> Proof:
     category = text.kept.get("categoryId", "")
     settings = (
@@ -191,11 +196,11 @@ def upload_proof(film: Film, text: VideoText, reason: str, *, for_kids: bool) ->
         ),
         reason=_plain(reason),
         video=NewVideo(
-            file=str(film.path),
             about=film.about,
             settings=" \u00b7 ".join(settings),
             remark="The file says where it was filmed. YouTube gets to know that" if film.says_where else "",
         ),
+        moving=_moving(film),
     )
 
 
@@ -354,7 +359,7 @@ class Editor:
                 proof=upload_proof(film, new, reason, for_kids=for_kids),
                 wish=hashlib.sha256(words.encode()).hexdigest(),
                 before={},
-                after={"file": film.path.name, "sha256": film.sha256, **new.to_snippet()},
+                after={"file": str(film.path), "sha256": film.sha256, **new.to_snippet()},
                 is_still=lambda: True,  # the file is looked at while it is sent, up to its last byte
                 write=lambda: self.youtube.upload(film, new, for_kids=for_kids, check=check),
                 is_done=lambda now: now.text.reads_as(new) and now.privacy == "private",
@@ -380,12 +385,16 @@ class Editor:
         if video.privacy == privacy and _same_time(video.goes_public, at):
             raise Refused(f"nothing would change: the video is {_seen_by(privacy, at)}")
         before, after = _seen_by(video.privacy, video.goes_public), _seen_by(privacy, at)
-        try:
-            still = base64.b64encode(self.youtube.picture(video)).decode()
-        except YouTubeError:  # it only helps to recognize the video
-            still = ""
-        changes = (Change("Visibility", before, after),)
-        proof = Proof(question, _target(video), video.url, changes, _plain(reason), still=still)
+        proof = Proof(
+            question,
+            _target(video),
+            video.url,
+            (Change("Visibility", before, after),),
+            _plain(reason),
+            still=self._still(video),
+            moving=self._file_of(video),
+            words=video.text.description,
+        )
         plan = _Plan(
             tool=tool,
             video=video,
@@ -402,6 +411,30 @@ class Editor:
             ),
         )
         return self._carry_out(plan, check)
+
+    def _still(self, video: Video) -> str:
+        """Its picture, to recognize it by. Without one the question can be asked as well."""
+        try:
+            shot = drawn_anew(self.youtube.picture(video), short=video.short, least=1)
+        except (YouTubeError, PictureError):
+            return ""
+        return base64.b64encode(shot.data).decode()
+
+    def _file_of(self, video: Video) -> Moving | None:
+        """The file a video was made from, if it was uploaded here and is still there, unchanged."""
+        for entry in self.ledger:
+            if (
+                entry.event == "written"
+                and entry.fields["tool"] == "video_upload"
+                and entry.fields["video"] == video.id
+            ):
+                cutting = self.archive.get(str(entry.fields["change"]))
+                try:
+                    film = look_at(str(cutting.after["file"])) if cutting else None
+                except FileError:
+                    return None
+                return _moving(film) if film and cutting and film.sha256 == cutting.after["sha256"] else None
+        return None
 
     def set_category(self, video_ids: tuple[str, ...], category: str, reason: str, check: Callable[[], None]) -> Done:
         """One question for many videos: 24 windows with the same question would not be read."""

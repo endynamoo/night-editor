@@ -7,15 +7,16 @@ import os
 import random
 import tkinter as tk
 from collections.abc import Callable, Iterator
+from pathlib import Path
 
 import pytest
 
 from night_editor.cli import DEMO
 from night_editor.look import DAY, NIGHT
 from night_editor.parts import Button
-from night_editor.proof import Change, NewVideo, Picture, Proof
+from night_editor.proof import Change, Moving, NewVideo, Picture, Proof
 from night_editor.window import PAD, SLEEP_MS, Window, _lines, _number, _on_screen, _watch
-from tests.fakes import jpeg
+from tests.fakes import jpeg, real_film
 
 pytestmark = pytest.mark.window
 
@@ -330,7 +331,8 @@ def test_yes_sleeps_while_a_picture_is_cut_off(
 
 # --- A new video ----------------------------------------------------------------------------------------------------
 
-FACTS = NewVideo(r"C:\\films\\new.mp4", "1080 \u00d7 1920, 0:13 long, 21.0 MB", "Gaming \u00b7 not made for kids")
+FACTS = NewVideo("1080 \u00d7 1920, 0:13 long, 21.0 MB", "Gaming \u00b7 not made for kids")
+NOWHERE = Moving(r"C:\films\new.mp4", 1080, 1920, 13)
 
 
 def test_a_new_video_shows_its_file_and_all_its_words(opened: Callable[[Proof], Window]) -> None:
@@ -339,7 +341,7 @@ def test_a_new_video_shows_its_file_and_all_its_words(opened: Callable[[Proof], 
         Change("Description", "", "One.\u200b\nTwo."),
         Change("Tags", "", "vr\nsword"),
     )
-    w = opened(Proof("Upload this video?", "It goes up as private", "", changes, "why", video=FACTS))
+    w = opened(Proof("Upload this video?", "It goes up as private", "", changes, "why", video=FACTS, moving=NOWHERE))
     wait(w, SLEEP_MS + 200)
     assert w._yes.awake
     assert w._headlines[0].get("1.0", "end").strip() == "A film"
@@ -349,7 +351,9 @@ def test_a_new_video_shows_its_file_and_all_its_words(opened: Callable[[Proof], 
 
 
 def test_a_long_new_description_has_to_be_read_to_its_end(opened: Callable[[Proof], Window]) -> None:
-    w = opened(Proof("Upload?", "T", "", (Change("Description", "", "\n".join(LINES)),), "why", video=FACTS))
+    w = opened(
+        Proof("Upload?", "T", "", (Change("Description", "", "\n".join(LINES)),), "why", video=FACTS, moving=NOWHERE)
+    )
     wait(w, SLEEP_MS + 200)
     assert not w._yes.awake
     while float(w._columns[0].yview()[1]) < 1:
@@ -359,14 +363,54 @@ def test_a_long_new_description_has_to_be_read_to_its_end(opened: Callable[[Proo
     assert w._yes.awake
 
 
+def buttons(widget: tk.Misc) -> Iterator[Button]:
+    for child in widget.winfo_children():
+        if isinstance(child, Button):
+            yield child
+        yield from buttons(child)
+
+
 def test_play_opens_that_very_file(opened: Callable[[Proof], Window], monkeypatch: pytest.MonkeyPatch) -> None:
     played: list[str] = []
     monkeypatch.setattr("night_editor.window._play", played.append)
-    w = opened(Proof("Upload?", "T", "", (Change("Title", "", "A film"),), "why", video=FACTS))
-    play = next(b for b in w._firm[0].winfo_children() if isinstance(b, Button))
-    play.press()
-    assert played == [FACTS.file]
+    w = opened(Proof("Upload?", "T", "", (Change("Title", "", "A film"),), "why", video=FACTS, moving=NOWHERE))
+    next(b for b in buttons(w.root) if b not in {w._yes, w._no}).press()
+    assert played == [NOWHERE.file]
     assert w.said == "nobody"
+
+
+def test_a_video_moves_stands_still_and_jumps(opened: Callable[[Proof], Window], tmp_path: Path) -> None:
+    film = Moving(str(real_film(tmp_path / "x.mp4")), 320, 180, 2)
+    w = opened(Proof("Upload?", "T", "", (Change("Title", "", "A film"),), "why", video=FACTS, moving=film))
+    screen = w.screen
+    wait(w, SLEEP_MS + 900)
+    assert w._yes.awake
+    assert screen.drawn > 5
+    assert abs(screen.face.winfo_width() / screen.face.winfo_height() - 16 / 9) < 0.02
+
+    screen.stop_or_go()
+    wait(w, 200)
+    drawn = screen.drawn
+    wait(w, 300)
+    assert screen.drawn == drawn
+    screen.jump(1.5)
+    wait(w, 600)
+    assert screen.drawn == 1, "one picture, although it stands still"
+    red, _, blue = screen.picture.get(20, 20)
+    assert red > blue
+    w._answer("no")
+    assert screen._projector.poll() is not None, "nothing goes on behind a closed window"
+
+
+def test_a_video_that_cannot_be_drawn_does_not_stop_the_question(
+    opened: Callable[[Proof], Window], tmp_path: Path
+) -> None:
+    (tmp_path / "x.mp4").write_bytes(b"nothing")
+    film = Moving(str(tmp_path / "x.mp4"), 1080, 1920, 13)
+    w = opened(Proof("Upload?", "T", "", (Change("Title", "", "A film"),), "why", video=FACTS, moving=film))
+    wait(w, SLEEP_MS + 900)
+    assert w.screen.drawn == 0
+    assert w._yes.awake
 
 
 def test_a_video_to_publish_is_shown_and_can_be_watched(
@@ -380,6 +424,6 @@ def test_a_video_to_publish_is_shown_and_can_be_watched(
     wait(w, SLEEP_MS + 200)
     assert w._yes.awake
     assert w._drawn[0][1].width() > 100
-    next(b for f in w._firm for b in f.winfo_children() if isinstance(b, Button)).press()
+    next(b for b in buttons(w.root) if b not in {w._yes, w._no}).press()
     _watch("file:///C:/Windows/notepad.exe")
     assert played == [url]

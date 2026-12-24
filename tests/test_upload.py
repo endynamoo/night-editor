@@ -16,7 +16,7 @@ from night_editor.desk import Answer
 from night_editor.editor import Refused
 from night_editor.files import FileError
 from night_editor.film import Film, look_at
-from night_editor.proof import Proof
+from night_editor.proof import Moving, Proof
 from night_editor.server import Category
 from night_editor.youtube import CATEGORIES, UPLOAD, NoAnswer, Reply, VideoText, YouTubeError
 from tests.conftest import Office
@@ -37,7 +37,8 @@ def test_a_yes_uploads_what_was_shown_and_it_is_private(office: Office, file: Pa
     done = office.editor.upload(str(file), TEXT, "why", nobody_leaves)
 
     proof = office.desk.asked[0]
-    assert proof.video and proof.video.file == str(file)
+    assert proof.moving == Moving(str(file), 1080, 1920, 37)
+    assert proof.video
     assert proof.video.about == "1080 \u00d7 1920, 0:37 long, 0.0 MB"
     assert proof.video.settings == "Gaming \u00b7 spoken language de \u00b7 not made for kids"
     assert "private" in proof.target
@@ -122,6 +123,24 @@ def test_a_proof_of_a_video_survives_the_way_to_the_window(office: Office, file:
         office.editor.upload(str(file), TEXT, "why", nobody_leaves)
     proof = office.desk.asked[0]
     assert Proof.from_mapping(json.loads(proof.to_json())) == proof
+
+
+def test_what_was_uploaded_here_moves_again_when_it_is_published(office: Office, file: Path) -> None:
+    office.desk.answer = Answer.YES
+    office.editor.upload(str(file), TEXT, "why", nobody_leaves)
+    office.desk.answer = Answer.NOBODY
+    file.with_name("other.mp4").write_bytes(mp4(seconds=5))
+    for change, moves in (
+        (lambda: None, True),
+        (lambda: file.write_bytes(mp4(seconds=5)), False),
+        (file.unlink, False),
+    ):
+        change()
+        with pytest.raises(Refused):
+            office.editor.set_visibility(NEW, "public", "", "why", nobody_leaves)
+        proof = office.desk.asked[-1]
+        assert bool(proof.moving) is moves, "only the very file that was uploaded"
+        assert proof.words == TEXT.description
 
 
 # --- The file -------------------------------------------------------------------------------------------------------
