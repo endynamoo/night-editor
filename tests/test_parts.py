@@ -64,6 +64,11 @@ def test_what_a_keyboard_puts_into_emoji_is_not_hidden() -> None:
     )
 
 
+def test_a_character_written_out_and_one_that_is_there_look_different() -> None:
+    assert reveal("a\u200bb") != reveal("a\u27e8U+200B\u27e9b")
+    assert reveal("a    b") != reveal("a\u27e84 spaces\u27e9b")
+
+
 def test_a_long_gap_is_counted() -> None:
     assert reveal("no talking" + " " * 300 + "free coins") == "no talking\u27e8300 spaces\u27e9free coins"
 
@@ -81,11 +86,13 @@ def test_hidden_characters_are_all_written_out(text: str) -> None:
     assert hidden_characters(reveal(text)) == 0
 
 
-@pytest.mark.parametrize("line", ["a" * 4000, "a b " * 1250, "ab" * 2500, "\n" * 5000, "x\n" * 2500])
-def test_a_text_made_to_be_slow_is_not(line: str) -> None:
+@pytest.mark.parametrize("piece", ["!", "a ", "ab!", "\n", "x\n"])
+def test_a_text_made_to_be_slow_is_not(piece: str) -> None:
+    """One line of 3,200 signs took 47 seconds, in which no window opened. Different ends, so nothing can be cut off."""
+    before, after = f"?{piece * 1600}?", f".{piece * 1500}."
     began = time.monotonic()
-    side_by_side(line, line[1:-1] + "y")
-    by_words(line.replace("\n", " "), line[3:-3].replace("\n", " ") + " y z")
+    side_by_side(before, after)
+    by_words(before.replace("\n", " "), after.replace("\n", " "))
     assert time.monotonic() - began < 3
 
 
