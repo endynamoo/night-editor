@@ -1,0 +1,324 @@
+"""YouTube's Data and Analytics APIs, as much of them as this program needs.
+
+Every request goes through `YouTube._call`, which knows a short list of what may be asked. Deleting is not on it.
+"""
+
+from __future__ import annotations
+
+import unicodedata
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
+from datetime import date, timedelta
+from typing import Any, Final, Protocol, Self
+
+from night_editor.errors import NightEditorError
+
+DATA: Final = "https://youtube.googleapis.com/youtube/v3/"
+ANALYTICS: Final = "https://youtubeanalytics.googleapis.com/v2/"
+
+_READS: Final = frozenset({DATA + "channels", DATA + "videos", DATA + "playlistItems", ANALYTICS + "reports"})
+# YouTube wants the permission to change things for this one, even though it only reads.
+_READS_WITH_WRITE: Final = frozenset({DATA + "commentThreads"})
+_WRITES: Final = frozenset({("PUT", DATA + "videos")})
+
+_COMMENTS_NEED_MORE: Final = (
+    "YouTube shows comments only to programs that may also change the channel. If the user wants that, they can allow "
+    "it in a terminal: night-editor login --write. Night Editor still asks before every change"
+)
+
+TITLE_MOST: Final = 100
+DESCRIPTION_MOST: Final = 5000
+TAGS_MOST: Final = 500
+
+
+class YouTubeError(NightEditorError):
+    """YouTube said no, or could not be reached. The text is fit for the model: no address, no token."""
+
+
+class NoAnswer(YouTubeError):
+    """None came, or YouTube itself had trouble: nobody knows what became of the request."""
+
+
+class ChangedMeanwhile(YouTubeError):
+    """The video is no longer as it was when the proof was made."""
+
+
+@dataclass(frozen=True, slots=True)
+class Reply:
+    status: int
+    body: Mapping[str, Any]
+
+
+class Transport(Protocol):
+    """Sends one request with one of the user's two permissions."""
+
+    def send(
+        self,
+        method: str,
+        url: str,
+        params: Mapping[str, str],
+        body: Mapping[str, Any] | None,
+        headers: Mapping[str, str],
+    ) -> Reply: ...
+
+
+_CONTROL: Final = {"Cc", "Zl", "Zp", "Cs"}
+
+
+def tags_length(tags: tuple[str, ...]) -> int:
+    """As YouTube counts: a separator between two, and two quotation marks round a tag with a space."""
+    return sum(len(t) + (2 if " " in t else 0) for t in tags) + max(0, len(tags) - 1)
+
+
+# What an update of `snippet` writes. YouTube clears what is left out, so all of it is sent back each time.
+_KEPT: Final = ("categoryId", "defaultLanguage", "defaultAudioLanguage")
+
+
+@dataclass(frozen=True, slots=True)
+class VideoText:
+    """The words of a video, and what has to go along with them."""
+
+    title: str
+    description: str
+    tags: tuple[str, ...]
+    kept: Mapping[str, str] = field(default_factory=dict)
+
+    @classmethod
+    def from_snippet(cls, s: Mapping[str, Any]) -> Self:
+        return cls(
+            title=str(s.get("title", "")),
+            description=str(s.get("description", "")),
+            tags=tuple(str(t) for t in s.get("tags", ())),
+            kept={k: str(s[k]) for k in _KEPT if s.get(k)},
+        )
+
+    def to_snippet(self) -> dict[str, Any]:
+        return {"title": self.title, "description": self.description, "tags": list(self.tags), **self.kept}
+
+    @property
+    def words(self) -> tuple[str, str, tuple[str, ...]]:
+        return self.title, self.description, self.tags
+
+    @property
+    def spoken(self) -> str:
+        return self.kept.get("defaultAudioLanguage", "")
+
+    def with_a_spoken_language(self) -> VideoText:
+        """A video without one is given "en-US" by YouTube on every update, whatever is spoken in it. So we name one
+        ourselves, the language of the title, and it can be shown before it happens."""
+        if self.spoken:
+            return self
+        return replace(self, kept={**self.kept, "defaultAudioLanguage": self.kept.get("defaultLanguage", "en-US")})
+
+    def with_words_of(self, other: VideoText) -> VideoText:
+        return replace(self, title=other.title, description=other.description, tags=other.tags)
+
+    def problems(self) -> list[str]:
+        """What YouTube would refuse, or drop without a word."""
+        said = []
+        if not self.title.strip():
+            said.append("the title is empty")
+        if len(self.title) > TITLE_MOST:
+            said.append(f"the title has {len(self.title)} characters, {TITLE_MOST} are allowed")
+        if len(self.description) > DESCRIPTION_MOST:
+            said.append(f"the description has {len(self.description)} characters, {DESCRIPTION_MOST} are allowed")
+        if (n := tags_length(self.tags)) > TAGS_MOST:
+            said.append(f"the tags have {n} characters together, {TAGS_MOST} are allowed")
+        if any(c in self.title + self.description for c in "<>"):
+            said.append("the title and the description may not contain < or >")
+        if any(unicodedata.category(c) in _CONTROL for c in self.title + "".join(self.tags)):
+            said.append("the title and the tags are one line each, without control characters")
+        if any(unicodedata.category(c) in _CONTROL for c in self.description if c not in "\n\t"):
+            said.append("the description has control characters in it")
+        if len(set(self.tags)) != len(self.tags) or any(not t.strip() or "," in t for t in self.tags):
+            said.append("each tag once, none empty, none with a comma")
+        return said
+
+
+@dataclass(frozen=True, slots=True)
+class Video:
+    id: str
+    etag: str
+    channel_id: str
+    published_at: str
+    privacy: str
+    text: VideoText
+    views: int
+    likes: int
+    comments: int
+
+    @property
+    def url(self) -> str:
+        return f"https://www.youtube.com/watch?v={self.id}"
+
+    @classmethod
+    def from_item(cls, item: Mapping[str, Any]) -> Self:
+        s, n = item["snippet"], item.get("statistics", {})
+        return cls(
+            id=item["id"],
+            etag=item.get("etag", ""),
+            channel_id=s.get("channelId", ""),
+            published_at=s.get("publishedAt", ""),
+            privacy=item.get("status", {}).get("privacyStatus", ""),
+            text=VideoText.from_snippet(s),
+            views=int(n.get("viewCount", 0)),
+            likes=int(n.get("likeCount", 0)),
+            comments=int(n.get("commentCount", 0)),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class Channel:
+    id: str
+    title: str
+    uploads: str
+    subscribers: int
+    views: int
+    videos: int
+
+
+@dataclass(frozen=True, slots=True)
+class Comment:
+    author: str
+    at: str
+    likes: int
+    text: str
+    replies: int
+
+
+class YouTube:
+    """The user's own channel. `write` is there only once the user has allowed it."""
+
+    def __init__(self, read: Transport, write: Transport | None = None) -> None:
+        self._read = read
+        self._write = write
+        self._mine: Channel | None = None
+
+    @property
+    def can_write(self) -> bool:
+        return self._write is not None
+
+    def _call(
+        self,
+        method: str,
+        url: str,
+        params: Mapping[str, str],
+        body: Mapping[str, Any] | None = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> Mapping[str, Any]:
+        if method == "GET" and url in _READS:
+            transport = self._read
+        elif method == "GET" and url in _READS_WITH_WRITE:
+            if self._write is None:
+                raise YouTubeError(_COMMENTS_NEED_MORE)
+            transport = self._write
+        elif (method, url) in _WRITES:
+            if self._write is None:
+                raise YouTubeError("this computer may only read the channel")
+            transport = self._write
+        else:
+            raise YouTubeError(f"{method} of this kind is not something Night Editor does")
+        reply = transport.send(method, url, params, body, headers or {})
+        if reply.status == 412:  # noqa: PLR2004  (If-Match: somebody else was faster)
+            raise ChangedMeanwhile("the video was changed by somebody else in the meantime; nothing was written")
+        if not 200 <= reply.status < 300:  # noqa: PLR2004
+            error = reply.body.get("error", {})
+            why = error.get("message", "") if isinstance(error, Mapping) else ""
+            kind = NoAnswer if reply.status >= 500 else YouTubeError  # noqa: PLR2004
+            raise kind(f"YouTube answered {reply.status}{': ' + str(why)[:300] if why else ''}")
+        return reply.body
+
+    # --- Reading ---------------------------------------------------------------------------------------------------
+
+    def channel(self) -> Channel:
+        items = self._call("GET", DATA + "channels", {"part": "snippet,statistics,contentDetails", "mine": "true"}).get(
+            "items", []
+        )
+        if not items:
+            raise YouTubeError("this account has no channel")
+        c = items[0]
+        n = c.get("statistics", {})
+        self._mine = Channel(
+            id=c["id"],
+            title=c["snippet"]["title"],
+            uploads=c["contentDetails"]["relatedPlaylists"]["uploads"],
+            subscribers=int(n.get("subscriberCount", 0)),
+            views=int(n.get("viewCount", 0)),
+            videos=int(n.get("videoCount", 0)),
+        )
+        return self._mine
+
+    def _own(self) -> Channel:
+        return self._mine or self.channel()
+
+    def videos(self, many: int) -> list[Video]:
+        """The newest uploads, the private ones too."""
+        page = self._call(
+            "GET",
+            DATA + "playlistItems",
+            {"part": "contentDetails", "playlistId": self._own().uploads, "maxResults": str(many)},
+        )
+        ids = [i["contentDetails"]["videoId"] for i in page.get("items", [])]
+        return self._videos(ids) if ids else []
+
+    def _videos(self, ids: list[str]) -> list[Video]:
+        got = self._call("GET", DATA + "videos", {"part": "snippet,status,statistics", "id": ",".join(ids)})
+        by_id = {i["id"]: Video.from_item(i) for i in got.get("items", [])}
+        return [by_id[i] for i in ids if i in by_id]
+
+    def video(self, video_id: str) -> Video:
+        """One of the user's own videos."""
+        found = self._videos([video_id])
+        if not found or found[0].channel_id != self._own().id:
+            raise YouTubeError("there is no such video on this channel")
+        return found[0]
+
+    def comments(self, video_id: str, many: int) -> list[Comment]:
+        page = self._call(
+            "GET",
+            DATA + "commentThreads",
+            {
+                "part": "snippet",
+                "videoId": self.video(video_id).id,
+                "maxResults": str(many),
+                "textFormat": "plainText",
+                "order": "time",
+            },
+        )
+        found = []
+        for item in page.get("items", []):
+            thread = item["snippet"]
+            s = thread["topLevelComment"]["snippet"]
+            found.append(
+                Comment(
+                    author=s.get("authorDisplayName", ""),
+                    at=s.get("publishedAt", ""),
+                    likes=int(s.get("likeCount", 0)),
+                    text=s.get("textDisplay", ""),
+                    replies=int(thread.get("totalReplyCount", 0)),
+                )
+            )
+        return found
+
+    def daily(self, days: int, video_id: str | None, today: date) -> list[dict[str, Any]]:
+        """Views, minutes watched and new subscribers for each day. YouTube is two or three days behind."""
+        params = {
+            "ids": "channel==MINE",
+            "startDate": (today - timedelta(days=days)).isoformat(),
+            "endDate": today.isoformat(),
+            "metrics": "views,estimatedMinutesWatched,averageViewDuration,subscribersGained",
+            "dimensions": "day",
+            "sort": "day",
+        }
+        if video_id:
+            params["filters"] = f"video=={self.video(video_id).id}"
+        report = self._call("GET", ANALYTICS + "reports", params)
+        names = [h["name"] for h in report.get("columnHeaders", [])]
+        return [dict(zip(names, row, strict=True)) for row in report.get("rows", [])]
+
+    # --- Writing ---------------------------------------------------------------------------------------------------
+
+    def write_text(self, video: Video, text: VideoText) -> None:
+        """Replaces the words of `video`, if it is still the one that was read."""
+        headers = {"If-Match": video.etag} if video.etag else {}
+        self._call("PUT", DATA + "videos", {"part": "snippet"}, {"id": video.id, "snippet": text.to_snippet()}, headers)
