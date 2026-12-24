@@ -8,6 +8,7 @@
 - **Categories:** `video_category`, for many videos in one question.
 - `undo` knows all of these but the upload.
 - Reviewed before publishing; what was found is closed, and the attacks are tests.
+- A part of Pillow with a known hole (CVE-2026-137940), which nothing here needs, cannot be loaded any more.
 
 ## 0.1.1 (2026-12-24)
 

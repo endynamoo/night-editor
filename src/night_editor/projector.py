@@ -24,6 +24,9 @@ if TYPE_CHECKING:
 
 PICTURES: Final = 15  # a second
 HEAD: Final = struct.Struct(">Id")
+# What cameras, phones and OBS write. The library knows some 300 more, most of them for files nobody makes any more, and
+# such rarely used code is where holes are found.
+FORMATS: Final = frozenset(["h264", "hevc", "av1", "libdav1d", "vp9", "libvpx-vp9", "mpeg4", "prores"])
 
 
 class Jumps:
@@ -50,6 +53,8 @@ def pictures(file: BinaryIO, width: int, height: int, jumps: Jumps) -> Iterator[
     with av.open(file, "r", format="mov") as film:
         # A cover counts as a video as well, one with a single picture. It is not the film.
         (stream,) = (s for s in film.streams.video if not s.disposition & Disposition.attached_pic)
+        if stream.codec_context.name not in FORMATS:
+            raise ValueError("a format we do not read")
         stream.codec_context.thread_type = "AUTO"
         stream.codec_context.thread_count = 4  # each keeps whole pictures in the memory
         end = (film.duration or 0) / av.time_base

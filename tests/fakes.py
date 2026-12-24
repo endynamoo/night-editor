@@ -88,12 +88,14 @@ def real_film(
     colours: tuple[str, ...] = ("navy", "orange"),
     size: tuple[int, int] = (320, 180),
     stands: tuple[int, ...] = (),
+    codec: str = "mpeg4",
 ) -> Path:
     """A film that plays: one second of each colour, or with `stands` one picture of each for so many seconds."""
     with av.open(str(path), "w") as film:
-        stream = film.add_stream("mpeg4", rate=30)
+        stream = film.add_stream(codec, rate=30)
+        assert isinstance(stream, av.VideoStream)
         how = stream.codec_context
-        how.width, how.height, how.pix_fmt = *size, "yuv420p"
+        how.width, how.height, how.pix_fmt = *size, "yuvj420p" if codec == "mjpeg" else "yuv420p"
         at = 0
         for i, colour in enumerate(colours):
             for n in range(1 if stands else 30):

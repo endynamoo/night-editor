@@ -121,6 +121,12 @@ def test_a_picture_that_stands_for_long_is_there_all_the_time(tmp_path: Path, ru
             assert abs(following[1] - at - n / PICTURES) < 0.01
 
 
+def test_a_format_nobody_needs_is_not_read(tmp_path: Path, running: list[Projector]) -> None:
+    """The library could read it. It is one of some 300 that stay outside."""
+    running.append(p := Projector(real_film(tmp_path / "x.mp4", codec="mjpeg"), (160, 90)))
+    assert p.picture() is None
+
+
 def test_the_window_itself_never_has_the_code_that_reads_videos() -> None:
     code = "import sys, night_editor.window, night_editor.server; print('av' in sys.modules)"
     said = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, check=True).stdout

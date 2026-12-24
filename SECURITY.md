@@ -80,6 +80,9 @@ a container, and Night Editor under yours.
 If you only want your AI to read, do not run `login --write`. There is then nothing on the computer that could change your channel. Your AI cannot
 read comments then: YouTube has no permission for that alone.
 
+A part of a library that has a known hole and that we do not need is walled off: it cannot be loaded (`WALLED_OFF` in `__init__.py`). At the moment that is
+one part of Pillow, for CVE-2026-137940. Of the 300 kinds of video the decoder knows, the preview reads the eight that cameras, phones and OBS write. A scanner that goes by version numbers still reports it, until there is a new version.
+
 `uv tool install` takes the newest versions of the libraries. For exactly those this was tested with, clone the repository and use `uv sync --locked`:
 `uv.lock` has their hashes.
 

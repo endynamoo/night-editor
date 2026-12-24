@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import base64
 import os
+import subprocess
+import sys
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,6 +14,7 @@ import pytest
 from PIL import Image
 from requests import ConnectionError as NoNet
 
+import night_editor
 from night_editor import access, picture
 from night_editor.desk import Answer
 from night_editor.editor import Refused
@@ -286,6 +289,42 @@ def test_a_slow_picture_does_not_hold_up_the_others(
     monkeypatch.setattr("night_editor.editor.unfolded", slow)
     with pytest.raises(Refused, match="said no"):
         set_it(office, file)
+
+
+PROGRAMS = ("night_editor.server", "night_editor.window", "night_editor.projector", "night_editor.picture")
+ATTACK = """
+import sys
+sys.path.insert(0, {src!r})
+import {program}
+from PIL import Image
+try:
+    from PIL import ImageMath
+except ImportError:
+    print("walled off")
+else:
+    a, b = Image.new("I", (1, 1), -2147483648), Image.new("I", (1, 1), -1)
+    ImageMath.lambda_eval(lambda args: args["a"] % args["b"], a=a, b=b)
+"""
+
+
+@pytest.mark.parametrize("program", PROGRAMS)
+def test_a_part_with_a_known_hole_cannot_be_loaded(program: str) -> None:
+    """CVE-2026-137940, as it was published: it crashes a program that has that part of Pillow."""
+    src = str(Path(night_editor.__file__).parent.parent)
+    done = subprocess.run(
+        [sys.executable, "-I", "-c", ATTACK.format(src=src, program=program)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert (done.returncode, done.stdout.strip()) == (0, "walled off"), done.stderr
+
+
+@pytest.mark.parametrize("name", ["x.tif", "x.png"])
+def test_the_file_that_attack_needs_is_no_picture_here(office: Office, tmp_path: Path, name: str) -> None:
+    Image.new("I", (1280, 720), -2147483648).save(tmp_path / name, "TIFF")
+    with pytest.raises(PictureError, match="not a PNG, JPEG or WebP"):
+        set_it(office, tmp_path / name)
 
 
 def test_files_that_are_not_there_or_too_large(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
