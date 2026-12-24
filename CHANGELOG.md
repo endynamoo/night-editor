@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.1 (2026-12-24)
+
+- Smaller answers: `changes` shows only what differs (418 tokens instead of 3,696 for three changes), `stats` names its columns once, and an edit no longer
+  sends the whole video back.
+- The install command names a Python version. On a PC with a "free-threaded" Python, uv took that one, and a library for Windows does not support it.
+- The README says what it costs in tokens.
+
 ## 0.1.0 (2026-12-24)
 
 - Reading: channel, videos, statistics day by day, comments.

@@ -1,5 +1,7 @@
 # Night Editor: an MCP server for YouTube that asks before every change
 
+[![Tests](https://github.com/endynamoo/night-editor/actions/workflows/tests.yml/badge.svg)](https://github.com/endynamoo/night-editor/actions/workflows/tests.yml)
+
 **Your AI works on your YouTube channel. You are the night editor: nothing goes to print without your yes.**
 
 Night Editor is an [MCP](https://modelcontextprotocol.io) server, built for Claude Code; other programs that start MCP servers should work as well. The
@@ -60,7 +62,7 @@ uv run night-editor demo
 ```
 
 You need [uv](https://docs.astral.sh/uv/). It brings a Python that can open windows (`--managed-python` below); the ones of Homebrew and of many Linux
-systems cannot.
+systems cannot. Python 3.11 to 3.14 all work, but not the "free-threaded" ones on Windows.
 
 ## Use it
 
@@ -69,7 +71,7 @@ systems cannot.
 2. **Install it and sign in**, first for reading, then for changing if you want that:
 
    ```bash
-   uv tool install --managed-python git+https://github.com/endynamoo/night-editor
+   uv tool install --managed-python --python 3.13 git+https://github.com/endynamoo/night-editor
    night-editor login --client client_secret.json
    night-editor login --write
    ```
@@ -84,6 +86,20 @@ Then ask for something: *"Put the chapter list into the description of my newest
 
 `night-editor status` shows what is allowed, `night-editor log` everything that was asked and done, `night-editor logout` forgets both
 permissions.
+
+## What it costs in tokens
+
+| | Tokens |
+|---|---|
+| **Being there, in a session where you do not use it** (Claude Code loads the tools only when it needs them) | **391** |
+| All eight tools, in a program that always loads everything | 2,596 |
+| Reading a video with a description of 2,000 characters | about 1,000 |
+| The ten newest videos with their numbers | about 860 |
+| 28 days of statistics | about 460 |
+| The last three changes | about 420 |
+
+Measured on December 24, 2026, with Claude Code 2.1.358 and Opus 5.6: the same question with and without it. While the window waits for you, nothing is
+spent. A test keeps it small (`test_it_stays_small`).
 
 ## What it cannot protect you from
 

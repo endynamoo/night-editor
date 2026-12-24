@@ -38,7 +38,7 @@ async def test_reading(client: Client) -> None:
     one = (await client.call_tool("video", {"video_id": FILM})).structured_content
     assert one and one["tags"] == ["vr", "night train"]
     days = (await client.call_tool("stats", {"days": 7, "video_id": FILM})).structured_content
-    assert days and days["result"][1]["views"] == 30
+    assert days == {"columns": ["day", "views"], "rows": [["2026-12-20", 12], ["2026-12-21", 30]]}
 
 
 async def test_comments_come_marked_as_data(client: Client) -> None:
@@ -53,11 +53,31 @@ async def test_a_change_with_a_yes_and_its_way_back(client: Client, office: Offi
         "video_edit", {"video_id": FILM, "reason": "Friendlier", "replace_in_description": places}
     )
     assert not edited.is_error and edited.structured_content
-    assert edited.structured_content["video"]["description"].endswith("See you.")
+    assert edited.structured_content["state"] == "as approved"
+    assert office.site.videos[FILM]["snippet"]["description"].endswith("See you.")
     listed = (await client.call_tool("changes", {})).structured_content
     assert listed and listed["result"][0]["id"] == edited.structured_content["change_id"]
+    assert listed["result"][0]["changed"] == {"description": {"before": "Bye.", "after": "See you."}}
     back = await client.call_tool("undo", {"reason": "Rather not"})
-    assert back.structured_content and back.structured_content["video"]["description"].endswith("Bye.")
+    assert not back.is_error
+    assert office.site.videos[FILM]["snippet"]["description"].endswith("Bye.")
+
+
+async def test_it_stays_small(client: Client, office: Office) -> None:
+    """All of this is read by the AI, and paid for in tokens: about one for four characters."""
+    tools = [t.model_dump_json(by_alias=True, exclude_none=True) for t in (await client.list_tools()).tools]
+    assert sum(map(len, tools)) + len(client.instructions or "") < 6500
+
+    office.desk.answer = Answer.YES
+    office.site.videos[FILM]["snippet"]["description"] = "\n".join(f"A line that stays, number {i}" for i in range(150))
+    for i in range(3):
+        places = [{"find": f"number {100 + i}", "replace": f"No. {i}"}]
+        done = await client.call_tool(
+            "video_edit", {"video_id": FILM, "reason": "why", "replace_in_description": places}
+        )
+        assert not done.is_error
+        assert len(done.model_dump_json()) < 700
+    assert len((await client.call_tool("changes", {})).model_dump_json()) < 2500
 
 
 async def test_a_no_is_an_error_the_model_can_read(client: Client) -> None:
