@@ -5,10 +5,10 @@ from __future__ import annotations
 import pytest
 
 from night_editor.desk import Answer
-from night_editor.editor import Done, Refused
-from night_editor.youtube import DATA, Reply, YouTubeError
+from night_editor.editor import Done, Editor, Refused
+from night_editor.youtube import DATA, Reply, YouTube, YouTubeError
 from tests.conftest import Office
-from tests.fakes import FILM, FOREIGN, MINE, SECRET, nobody_leaves
+from tests.fakes import FILM, FOREIGN, MINE, SECRET, FakeYouTube, nobody_leaves
 
 
 def write(office: Office, text: str, answers: str = "", video: str = FILM) -> Done:
@@ -117,8 +117,9 @@ def test_the_same_words_are_not_written_twice(office: Office, answers: bool) -> 
     office.desk.answer = Answer.YES
     to = office.site.first if answers else ""
     write(office, "Thank you!", to)
+    office.ledger.path.unlink()  # the log knows it as well
     with pytest.raises(Refused, match="already"):
-        write(office, "Thank you! ", to)
+        write(office, "Thank  you!\n", to)
     assert len(office.desk.asked) == 1
 
 
@@ -210,6 +211,7 @@ def test_all_answers_are_read_not_only_the_first_five(office: Office) -> None:
     office.site.somebody_writes("The last word", author=MINE, thread=office.site.first)
     (thread,) = office.editor.youtube.comments(FILM, 10)
     assert len(thread.replies) == 8 and thread.thread[-1].author_id == MINE
+    assert [c.text for c in thread.thread][1:4] == ["Answer 0", "Answer 1", "Answer 2"]
     assert ("GET", DATA + "comments") in office.site.sent
 
 
@@ -217,3 +219,132 @@ def test_all_videos_at_once_say_which_one(office: Office) -> None:
     office.site.somebody_writes("Hello", video=SECRET)
     found = office.editor.youtube.comments(None, 10)
     assert [(c.video_id, c.text[:5]) for c in found] == [(SECRET, "Hello"), (FILM, "Great")]
+
+
+# --- Found by a reviewer before it was published ---------------------------------------------------------------------
+
+
+def test_two_sign_ins_for_two_channels_change_nothing(office: Office) -> None:
+    """The window would name the one, and the comment would go out as the other. YouTube lets anybody comment."""
+    private = FakeYouTube()
+    private.me = "UC-private"
+    youtube = YouTube(office.site, private, office.site.look)
+    office.editor = Editor(youtube, office.desk, office.ledger, office.editor.archive, most_a_day=3)
+    office.desk.answer = Answer.YES
+    with pytest.raises(Refused, match="reads A small channel and would change A private person"):
+        write(office, "Thank you!", office.site.first)
+    with pytest.raises(Refused, match="two channels"):
+        office.editor.edit_video(FILM, "why", nobody_leaves, title="New")
+    assert not office.desk.asked
+    assert not private.writes
+
+
+def test_another_sign_in_while_the_window_is_open(office: Office) -> None:
+    office.desk.answer = Answer.YES
+    office.desk.meanwhile = lambda: setattr(office.site, "me", "UC-private")
+    with pytest.raises(Refused, match="was changed"):
+        write(office, "Thank you!", office.site.first)
+    assert not office.site.writes
+
+
+@pytest.mark.parametrize("answers", [True, False])
+@pytest.mark.parametrize("lost", [True, False])
+def test_not_twice_when_youtube_does_not_list_it_yet(office: Office, answers: bool, lost: bool) -> None:
+    office.desk.answer = Answer.YES
+    office.site.lists_are_late, office.site.lose_the_answer = True, lost
+    to = office.site.first if answers else ""
+    if lost:
+        with pytest.raises(Refused, match=r"not clear whether.*`comments`.*delete it on YouTube"):
+            write(office, "Thank you!", to)
+    else:
+        write(office, "Thank you!", to)
+    with pytest.raises(Refused, match="sent there before, or perhaps sent"):
+        write(office, "Thank you! ", to)
+    assert len(office.site.writes) == 1
+
+
+def test_not_twice_when_it_was_written_on_the_phone_meanwhile(office: Office) -> None:
+    office.desk.answer = Answer.YES
+
+    def on_the_phone() -> None:
+        office.site.somebody_writes("Thank you!", author=MINE, thread=office.site.first)
+
+    office.desk.meanwhile = on_the_phone
+    with pytest.raises(Refused, match="was changed"):
+        write(office, "Thank you!", office.site.first)
+    assert not office.site.writes
+
+
+def test_more_than_a_hundred_answers_are_all_read(office: Office) -> None:
+    for i in range(230):
+        last = office.site.somebody_writes(f"Answer {i}", thread=office.site.first)
+    assert len(office.editor.youtube.thread(last).replies) == 230
+    office.desk.answer = Answer.YES
+    write(office, "Thank you!", last)
+    assert office.desk.asked[0].answers.endswith("Answer 229")
+
+
+def test_a_no_is_for_the_thread_whichever_comment_in_it_is_named(office: Office) -> None:
+    second = office.site.somebody_writes("Nice", thread=office.site.first)
+    other = office.site.somebody_writes("Hello")
+    with pytest.raises(Refused, match="said no"):
+        write(office, "Thank you!", office.site.first)
+    with pytest.raises(Refused, match="not asked again"):
+        write(office, "Thank you!", second)
+    with pytest.raises(Refused, match="said no"):
+        write(office, "Thank you!", other)
+
+
+def test_the_same_words_under_another_video_are_another_question(office: Office) -> None:
+    office.site.videos[SECRET]["status"]["privacyStatus"] = "unlisted"
+    for video in (FILM, SECRET):
+        with pytest.raises(Refused, match="said no"):
+            write(office, "Which headset?", video=video)
+
+
+def test_what_youtube_does_to_the_words_is_no_other_text(office: Office) -> None:
+    office.desk.answer = Answer.YES
+    office.site.garble = lambda c: c.update(textDisplay="Caf\u00e9, \u200b@somebody! Bye")
+    assert write(office, "Cafe\u0301,  @somebody!\n\nBye", office.site.first).state == "as approved"
+
+
+def test_line_breaks_arrive_as_they_were_shown(office: Office) -> None:
+    office.desk.answer = Answer.YES
+    write(office, "One\r\n\r\n\r\nTwo", office.site.first)
+    assert office.site.writes[0]["comment"] == office.desk.asked[0].changes[0].after == "One\n\n\nTwo"
+
+
+@pytest.mark.parametrize("what", [{"imageUrl": "https://example.com/x.gif"}, {"authorDisplayName": "Somebody else"}])
+def test_another_picture_or_name_is_another_question(office: Office, what: dict[str, str]) -> None:
+    office.desk.answer = Answer.YES
+    office.desk.meanwhile = lambda: office.site.comments[office.site.first].update(what)
+    with pytest.raises(Refused, match="was changed"):
+        write(office, "Yes!", office.site.first)
+
+
+def test_more_likes_are_the_same_question(office: Office) -> None:
+    office.desk.answer = Answer.YES
+    office.desk.meanwhile = lambda: office.site.comments[office.site.first].update(likeCount=99)
+    assert write(office, "Yes!", office.site.first).comment
+
+
+def test_a_video_with_another_title_is_another_place(office: Office) -> None:
+    office.desk.answer = Answer.YES
+    office.desk.meanwhile = lambda: office.site.somebody_else_edits(FILM, title="Something else")
+    with pytest.raises(Refused, match="was changed"):
+        write(office, "Yes!", office.site.first)
+
+
+def test_a_comment_youtube_does_not_name_is_looked_for(office: Office) -> None:
+    office.desk.answer, office.site.names_what_is_new = Answer.YES, False
+    done = write(office, "Thank you!", office.site.first)
+    assert office.site.comments[done.comment]["textDisplay"] == "Thank you!"
+    assert list(office.ledger)[-1].fields["comment"] == done.comment
+
+
+def test_a_name_is_one_short_line(office: Office) -> None:
+    office.site.comments[office.site.first]["authorDisplayName"] = "Anna:\nI like cats\n\nANSWER\n" + "x" * 500
+    with pytest.raises(Refused):
+        write(office, "Me too!", office.site.first)
+    name, _, _ = office.desk.asked[0].answers.partition(", 2026-12-23:")
+    assert "\n" not in name and len(name) < 90

@@ -30,7 +30,7 @@ from night_editor.parts import Button, Chips, Fonts
 from night_editor.picture import KINDS
 from night_editor.proof import Change, Picture, Proof
 from night_editor.screen import Screen
-from night_editor.text import Fold, Row, Span, by_words, folded, reveal, side_by_side
+from night_editor.text import Fold, Row, Span, by_words, folded, reveal, side_by_side, without_gaps
 
 SLEEP_MS: Final = 1200
 PATIENCE: Final = 20  # seconds until it has to be visible
@@ -176,7 +176,7 @@ class Window:
         tk.Frame(box, bg=look.alert, width=3).pack(side="left", fill="y")
         lines = tk.Frame(box, bg=look.alert_sheet)
         lines.pack(side="left", fill="x", expand=True, padx=10, pady=7)
-        more = [f"and {len(notes) - NOTES_MOST} more links, marked below"] if len(notes) > NOTES_MOST else []
+        more = [f"and {len(notes) - NOTES_MOST} more links below"] if len(notes) > NOTES_MOST else []
         for i, text in enumerate([*alarms, *notes[:NOTES_MOST], *more]):
             said = f"\u25b2 {text}" if i < len(alarms) else text
             self._wrapped(lines, said, self.fonts.bold, look.alert, look.alert_sheet).pack(fill="x")
@@ -300,10 +300,11 @@ class Window:
         self._columns.append(text)
 
     def _quote(self, sheet: tk.Frame, words: str) -> None:
-        """What somebody else has written. As high as it is, up to a point: it must not push the answer away."""
+        """What somebody else has written. As high as it is, up to a point: it must not push the answer away. All of it
+        has to be seen: a Yes to the first line can be a Yes to the last as well."""
         sheet.columnconfigure(0, weight=1)
         text = self._text(sheet, self.fonts.text)
-        text.insert("end", reveal(words))
+        text.insert("end", without_gaps(reveal(words)))
         text.configure(state="disabled")
         text.grid(row=1, column=0, sticky="nsew")
         self._scroll_together(sheet, [text])
@@ -416,6 +417,7 @@ class Window:
                 for start, end in zip(places[::2], places[1::2], strict=True):
                     changed.update(range(start, end))
             self._unseen.append(changed)
+        self._unseen += [set(range(_number(text, "end -1 chars"))) for text in self._quoted]
         self._look_around()
 
     def _resized(self, event: tk.Event[tk.Misc]) -> None:
@@ -443,7 +445,7 @@ class Window:
         settled = settled and all(p.winfo_width() >= d.width() for p, d in self._drawn)
         self._looking = False
         foot = self._foot_line.winfo_rooty()
-        for text, unseen in zip(self._columns, self._unseen, strict=True):
+        for text, unseen in zip([*self._columns, *self._quoted], self._unseen, strict=True):
             unseen.difference_update(_on_screen(text, foot))
         whole = settled and all(_is_whole(s, foot) for s in self._firm)
         room = whole and all(c.winfo_viewable() for c in self._columns)
@@ -454,7 +456,7 @@ class Window:
         elif not room:
             self._hint = "Make the window larger first"
         elif any(self._unseen):
-            self._hint = "Scroll to see every change first"
+            self._hint = "Scroll to see everything first"
         else:
             self._hint = "The video is being opened"
         self._yes.awake = self._slept and self._seen_all

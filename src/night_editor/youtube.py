@@ -60,6 +60,7 @@ CATEGORIES: Final = {
     "29": "Nonprofits & Activism",
 }
 SHORT_MOST: Final = 180  # seconds
+PAGES_MOST: Final = 10  # of one list, a hundred on each
 
 
 class YouTubeError(NightEditorError):
@@ -271,13 +272,16 @@ class YouTube:
         params: Mapping[str, str],
         body: Mapping[str, Any] | bytes | None = None,
         headers: Mapping[str, str] | None = None,
+        *,
+        as_writer: bool = False,
     ) -> Mapping[str, Any]:
-        return self._judged(self._line_for(method, url).send(method, url, params, body, headers or {}))
+        line = self._line_for(method, url, as_writer=as_writer)
+        return self._judged(line.send(method, url, params, body, headers or {}))
 
-    def _line_for(self, method: str, url: str) -> Transport:
+    def _line_for(self, method: str, url: str, *, as_writer: bool = False) -> Transport:
         """The permission a request may use, if it is one that may be made at all."""
         if method == "GET" and url in _READS:
-            return self._read
+            return self._write if as_writer and self._write else self._read
         if method == "GET" and url in _READS_WITH_WRITE:
             if self._write is None:
                 raise YouTubeError(_COMMENTS_NEED_MORE)
@@ -302,14 +306,22 @@ class YouTube:
     # --- Reading ---------------------------------------------------------------------------------------------------
 
     def channel(self) -> Channel:
-        items = self._call("GET", DATA + "channels", {"part": "snippet,statistics,contentDetails", "mine": "true"}).get(
-            "items", []
-        )
+        self._mine = self._channel(as_writer=False)
+        return self._mine
+
+    def writer(self) -> Channel:
+        """The channel in whose name a change goes out. The two permissions are two sign-ins, and somebody with two
+        channels can choose another one each time."""
+        return self._channel(as_writer=True)
+
+    def _channel(self, *, as_writer: bool) -> Channel:
+        params = {"part": "snippet,statistics,contentDetails", "mine": "true"}
+        items = self._call("GET", DATA + "channels", params, as_writer=as_writer).get("items", [])
         if not items:
             raise YouTubeError("this account has no channel")
         c = items[0]
         n = c.get("statistics", {})
-        self._mine = Channel(
+        return Channel(
             id=c["id"],
             title=c["snippet"]["title"],
             uploads=c["contentDetails"]["relatedPlaylists"]["uploads"],
@@ -317,7 +329,6 @@ class YouTube:
             views=int(n.get("viewCount", 0)),
             videos=int(n.get("videoCount", 0)),
         )
-        return self._mine
 
     @property
     def own(self) -> Channel:
@@ -397,8 +408,14 @@ class YouTube:
         return found
 
     def _comments(self, which: Mapping[str, str]) -> list[Comment]:
-        page = self._call("GET", DATA + "comments", {"part": "snippet", "textFormat": "plainText", **which})
-        return [Comment.from_item(c) for c in page.get("items", [])]
+        found, asked = [], {"part": "snippet", "textFormat": "plainText", **which}
+        for _ in range(PAGES_MOST):
+            page = self._call("GET", DATA + "comments", asked)
+            found += [Comment.from_item(c) for c in page.get("items", [])]
+            if not (more := page.get("nextPageToken")):
+                break
+            asked["pageToken"] = str(more)
+        return found
 
     def daily(self, days: int, video_id: str | None, today: date) -> list[dict[str, Any]]:
         """Views, minutes watched and new subscribers for each day. YouTube is two or three days behind."""

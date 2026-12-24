@@ -9,9 +9,10 @@ from dataclasses import dataclass
 from typing import Any, Final, Self
 
 COMMENT_MOST: Final = 10_000
+NAME_MOST: Final = 80
 _CONTROL: Final = {"Cc", "Zl", "Zp", "Cs"}
 # YouTube puts one in front of the name in many an answer. An alarm at each of these would soon be overlooked.
-_BEFORE_A_NAME: Final = re.compile("^\u200b(?=@)")
+_BEFORE_A_NAME: Final = re.compile("\u200b(?=@)")
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,13 +33,14 @@ class Comment:
     @classmethod
     def from_item(cls, item: Mapping[str, Any]) -> Self:
         s = item["snippet"]
+        text = str(s.get("textOriginal") or s.get("textDisplay", ""))
         return cls(
             id=str(item.get("id", "")),
-            author=str(s.get("authorDisplayName", "")),
+            author=_one_line(str(s.get("authorDisplayName", ""))),
             author_id=str(s.get("authorChannelId", {}).get("value", "")),
             at=str(s.get("publishedAt", "")),
             likes=int(s.get("likeCount", 0)),
-            text=_BEFORE_A_NAME.sub("", str(s.get("textOriginal") or s.get("textDisplay", ""))),
+            text=text.removeprefix("\u200b") if text.startswith("\u200b@") else text,
             picture=bool(s.get("imageUrl")),
         )
 
@@ -51,6 +53,17 @@ class Comment:
     def thread(self) -> tuple[Comment, ...]:
         """The first one and the answers, as they were written."""
         return (self, *sorted(self.replies, key=lambda c: c.at))
+
+
+def _one_line(name: str) -> str:
+    """A name with line breaks in it could look like more than a name."""
+    name = " ".join(name.split())
+    return name if len(name) <= NAME_MOST else f"{name[:NAME_MOST]}\u2026"
+
+
+def bare(text: str) -> str:
+    """To tell whether two comments say the same: without what YouTube may change, or a space more or less."""
+    return " ".join(_BEFORE_A_NAME.sub("", unicodedata.normalize("NFC", text)).split())
 
 
 def thread_of(comment_id: str) -> str:

@@ -61,7 +61,7 @@ What is easy to get wrong with YouTube in particular:
 | `video_upload` | A new video, **always private**. It plays in the window, beside its title, description and tags |
 | `video_visibility` | Public, unlisted or private, now or at a time. A question of its own, so that nothing goes public by the way |
 | `video_category` | One or many videos in one question |
-| `comment_write` | A comment or an answer, **only under your own videos**. You see what it answers, and in whose name |
+| `comment_write` | A comment or an answer, **only under your own videos**. You see what it answers, and in whose name. It is public at once |
 | `undo` | Takes a change back. An upload or a comment it cannot: there is no delete in here |
 
 [What comes next](#what-comes-next).
@@ -106,8 +106,8 @@ permissions.
 
 | | Tokens |
 |---|---|
-| **Being there, in a session where you do not use it** (Claude Code loads the tools only when it needs them) | **450** |
-| All twelve tools, in a program that always loads everything | 3,979 |
+| **Being there, in a session where you do not use it** (Claude Code loads the tools only when it needs them) | **464** |
+| All thirteen tools, in a program that always loads everything | 4,127 |
 | Reading a video with a description of 2,000 characters | about 1,000 |
 | The ten newest videos with their numbers | about 860 |
 | 28 days of statistics | about 460 |
@@ -135,7 +135,7 @@ flowchart LR
     S --> L[(Log and archive)]
 ```
 
-A change has one way through the code, `Editor._change` in [editor.py](src/night_editor/editor.py): read, show, ask, look again, keep the old,
+A change has one way through the code, `Editor._carry_out` in [editor.py](src/night_editor/editor.py): read, show, ask, look again, keep the old,
 write, read back. [docs/DESIGN.md](docs/DESIGN.md) explains the choices.
 
 The tests run against a made-up YouTube that is as strict as the real one, on Windows, macOS and Linux. To see whether the tests are worth

@@ -72,6 +72,21 @@ async def test_an_answer_and_where_it_stands(client: Client, office: Office) -> 
     assert listed and listed["result"][0]["changed"]["comment"] == {"before": None, "after": "Thank you!"}
 
 
+async def test_one_viewer_cannot_fill_all_the_room_the_ai_has(client: Client, office: Office) -> None:
+    for i in range(120):
+        office.site.somebody_writes(f"{i} " + "x" * 10_000, thread=office.site.first)
+    for _ in range(60):
+        office.site.somebody_writes("y" * 10_000)
+    got = (await client.call_tool("comments", {"video_id": FILM, "many": 100})).structured_content
+    assert got and len(str(got)) < 60_000
+    assert got["comments"][0]["text"].endswith("(10000 characters in all)")
+    assert len(got["comments"]) + got["left_out"] == 61
+    office.site.comments = {k: v for k, v in office.site.comments.items() if k.startswith(office.site.first)}
+    got = (await client.call_tool("comments", {"video_id": FILM})).structured_content
+    assert got and got["comments"][0]["older_replies"] == 110
+    assert [r["text"][:4] for r in got["comments"][0]["replies"]] == [f"{i} " for i in range(110, 120)]
+
+
 async def test_what_is_no_comment_id_goes_nowhere(client: Client, office: Office) -> None:
     wish = {"video_id": FILM, "text": "Hi", "answers": "../../videos?id=x", "reason": "They liked it"}
     assert (await client.call_tool("comment_write", wish)).is_error

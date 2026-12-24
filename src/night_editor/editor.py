@@ -19,7 +19,7 @@ from typing import Any, Literal
 from filelock import FileLock, Timeout
 
 from night_editor.archive import Archive, Cutting
-from night_editor.comment import Comment, problems, thread_of
+from night_editor.comment import Comment, bare, problems, thread_of
 from night_editor.desk import Answer, Desk
 from night_editor.errors import NightEditorError
 from night_editor.files import FileError
@@ -28,7 +28,16 @@ from night_editor.ledger import Ledger
 from night_editor.picture import PictureError, Shot, drawn_anew, read, unfolded
 from night_editor.proof import Change, Moving, NewVideo, Picture, Proof
 from night_editor.text import hidden_characters
-from night_editor.youtube import CATEGORIES, DESCRIPTION_MOST, NoAnswer, Video, VideoText, YouTube, YouTubeError
+from night_editor.youtube import (
+    CATEGORIES,
+    DESCRIPTION_MOST,
+    Channel,
+    NoAnswer,
+    Video,
+    VideoText,
+    YouTube,
+    YouTubeError,
+)
 
 REASON_MOST = 300
 READ_BACK_TRIES = 4
@@ -544,7 +553,6 @@ class Editor:
 
     def write_comment(self, video_id: str, text: str, answers: str, reason: str, check: Callable[[], None]) -> Done:
         """A comment under one of the user's own videos, or with `answers` an answer to that one there."""
-        self._may_write()
         text = text.replace("\r\n", "\n").strip()
         if wrong := problems(text):
             raise Refused("YouTube would not take this: " + "; ".join(wrong))
@@ -552,12 +560,25 @@ class Editor:
             return self._comment(video_id, text, answers, reason, check)
 
     def _comment(self, video_id: str, text: str, answers: str, reason: str, check: Callable[[], None]) -> Done:
+        me = self._may_write()
         video = self.youtube.video(video_id)
         if video.privacy == "private":
             raise Refused("YouTube takes no comments under a private video")
-        me = self.youtube.channel()
-        said, there = self._answered(video, answers) if answers else (None, self._under(video))
-        if any(_is_that(c, me.id, text) for c in there):
+        thread = thread_of(answers)
+        wish = hashlib.sha256(json.dumps(["comment", video.id, thread, bare(text)]).encode()).hexdigest()
+        if any(entry.fields.get("wish") == wish for entry in self.ledger.made()):  # YouTube may not show it yet
+            raise Refused(
+                "that very comment was sent there before, or perhaps sent. Look at the `comments`. If the user wants "
+                "to say it once more, it needs other words"
+            )
+
+        def look() -> tuple[Comment | None, bool]:
+            """What is answered, as it is now, and whether the channel has said the same there already."""
+            said, there = self._answered(video, answers) if answers else (None, self._under(video))
+            return said, any(_is_that(c, me.id, text) for c in there)
+
+        said, already = look()
+        if already:
             raise Refused("your channel has written that very comment there already")
         proof = Proof(
             question="Send this answer?" if said else "Write this comment?",
@@ -571,7 +592,7 @@ class Editor:
         made: dict[str, str] = {}
 
         def write() -> str:
-            made["comment"] = self.youtube.write_comment(video, text, thread_of(answers))
+            made["comment"] = self.youtube.write_comment(video, text, thread)
             return video.id
 
         def is_done(_: Video) -> bool:
@@ -583,19 +604,19 @@ class Editor:
                 made["comment"] = found.id
             return found is not None
 
-        def is_still() -> bool:
-            """Somebody could write another comment into theirs while the answer to it is being read."""
-            same = not said or self._answered(video, answers)[0].text == said.text
-            return same and self._is_still(video, lambda now: now.text.title == video.text.title)
-
         plan = _Plan(
             tool="comment_write",
             video=video,
             proof=proof,
-            wish=hashlib.sha256(json.dumps(["comment", video.id, answers, _plainly(text)]).encode()).hexdigest(),
+            wish=wish,
             before={},
             after={"comment": text} | ({"answers": answers} if answers else {}),
-            is_still=is_still,
+            # Somebody could write another comment into theirs while the answer to it is being read.
+            is_still=lambda: (
+                look() == (said, False)
+                and self.youtube.writer().id == me.id
+                and self._is_still(video, lambda now: now.text.title == video.text.title)
+            ),
             write=write,
             is_done=is_done,
             new="comment",
@@ -612,7 +633,7 @@ class Editor:
         found = next((c for c in thread.thread if c.id == comment_id), None)
         if thread.video_id != video.id or found is None:
             raise Refused("that comment is not under this video, or not any more")
-        return found, thread.replies
+        return replace(found, likes=0, many_replies=0, replies=()), thread.replies
 
     @contextmanager
     def _turn(self, check: Callable[[], None]) -> Iterator[None]:
@@ -656,9 +677,18 @@ class Editor:
         found = (c for change_id in reversed(made) if (c := self.archive.get(change_id)))
         return [replace(c, video_id=ids.get(c.id, c.video_id)) for c in islice(found, many)]
 
-    def _may_write(self) -> None:
+    def _may_write(self) -> Channel:
+        """In whose name. What is read and what is changed has to be the same channel."""
         if not self.youtube.can_write:
             raise Refused(_READ_ONLY)
+        reads, writes = self.youtube.channel(), self.youtube.writer()
+        if reads.id != writes.id:
+            raise Refused(
+                f"the two sign-ins are for two channels: it reads {reads.title} and would change {writes.title}. The "
+                "user can sign in again in a terminal, with the same channel both times: night-editor login, and "
+                "night-editor login --write"
+            )
+        return writes
 
     def _find(self, change_id: str | None) -> Cutting:
         made = self.changes(MANY)
@@ -733,8 +763,8 @@ class Editor:
         if not plan.is_still():
             self.ledger.append("not written", **about, why="changed meanwhile")
             raise Refused(
-                "the video or the comment was changed, or its time has passed, while the question was open. Nothing "
-                "was written. Read it again first"
+                "while the question was open, what it is about was changed, or its time has passed. Nothing was "
+                "written. Read it again first"
             )
         return self._write(plan, about)
 
@@ -821,7 +851,7 @@ def _what(plan: _Plan, video_id: str) -> str:
 
 
 def _is_that(comment: Comment, channel_id: str, text: str) -> bool:
-    return comment.author_id == channel_id and _plainly(comment.text) == _plainly(text)
+    return comment.author_id == channel_id and bare(comment.text) == bare(text)
 
 
 def _no(answer: Answer) -> str:

@@ -24,7 +24,7 @@ Night Editor needs a key of your own to YouTube. It takes some minutes, once.
 2. Switch on "YouTube Data API v3" and "YouTube Analytics API" in that project (APIs & Services > Library).
 3. Make an OAuth client of the type "Desktop app" and download its file, client_secret_....json.
 4. night-editor login --client <that file>            lets it read your channel
-   night-editor login --write                         lets it change videos, each time after asking you
+   night-editor login --write                         lets it change videos and comment, each time after asking you
 5. Delete the downloaded file: what is needed of it is now in your system's own store.
 6. claude mcp add --scope user night-editor -- night-editor serve
 
@@ -79,7 +79,10 @@ def _login(client: Path | None, *, write: bool) -> int:
     from night_editor.access import Permission, sign_in  # noqa: PLC0415
 
     sign_in(Permission.WRITE if write else Permission.READ, client)
-    print("Signed in: " + ("it may change videos now, each time after asking you." if write else "it may read now."))
+    print(
+        "Signed in: "
+        + ("it may change videos and write comments now, each time after asking you." if write else "it may read now.")
+    )
     if client:
         print(f"Its key is in your system's store. You can delete {client}")
     return 0
@@ -136,7 +139,9 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("setup", help="how to get your key to YouTube")
     login = commands.add_parser("login", help="allow it to read your channel")
     login.add_argument("--client", type=Path, help="the file from Google Cloud; only for the first sign-in")
-    login.add_argument("--write", action="store_true", help="allow it to change videos, after asking you each time")
+    login.add_argument(
+        "--write", action="store_true", help="allow it to change videos and write comments, after asking you each time"
+    )
     commands.add_parser("logout", help="forget both permissions")
     commands.add_parser("status", help="what is allowed, and today's count")
     commands.add_parser("log", help="everything that was asked and done, checked")

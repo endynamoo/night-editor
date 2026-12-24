@@ -511,8 +511,24 @@ def test_a_flood_from_somebody_else_does_not_push_the_answer_away(opened: Callab
     (said,), (answer,) = w._quoted, w._columns
     assert int(said.cget("height")) == 7
     assert answer.winfo_height() > said.winfo_height()
-    assert not w._yes.awake, "the answer has to be read to its end"
-    for part in range(1, 21):
-        answer.yview_moveto(part / 20)
-        w.root.update()
+    for text in (answer, said):
+        assert not w._yes.awake, "both have to be read to their end"
+        for part in range(81):
+            text.yview_moveto(part / 80)
+            w.root.update()
     assert is_awake(w)
+
+
+def test_nothing_hides_below_empty_lines(opened: Callable[[Proof], Window]) -> None:
+    """A Yes to the first line can be a Yes to the last as well."""
+    w = opened(an_answer("A viewer:\nDo you like cats?" + "\n " * 90 + "\nAnd crime?", "Yes!"))
+    wait(w, SLEEP_MS + 200)
+    assert is_awake(w)
+    shown = w._quoted[0].get("1.0", "end")
+    assert "\u27e890 empty lines\u27e9\nAnd crime?" in shown
+    assert _lines(w._quoted[0]) <= int(w._quoted[0].cget("height")), "all of it stands there"
+
+
+def test_what_is_hidden_in_a_strangers_comment_is_written_out(opened: Callable[[Proof], Window]) -> None:
+    w = opened(an_answer("A viewer:\nNi\u200bce", "Yes!"))
+    assert "Ni\u27e8" in w._quoted[0].get("1.0", "end")

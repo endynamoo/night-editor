@@ -36,10 +36,13 @@ If you find a way round one of these, please report it.
   file can also compute the whole chain anew, or cut it off. If you need more, keep the last hash that `night-editor log` prints somewhere else.
 - **Against every hidden character.** What is drawn is up to the font. We write out what Unicode calls invisible, what Windows' own font draws as nothing (we
   looked at 30,000 characters), and accents piled on one letter. Another font can have other gaps. One mark is let through on purpose: U+FE0F, which
-  keyboards put behind a symbol to make it an emoji. A long row of emoji could carry a few letters that way. Changed words are coloured in any case.
-- **Against letters that look alike.** A Cyrillic "а" in a word is coloured like any change, but only in a link's name does it raise an alarm.
+  keyboards put behind a symbol to make it an emoji. A long row of emoji could carry a few letters that way. Changed words are coloured in any case; what is new as a
+  whole, like a comment or an upload, is not.
+- **Against letters that look alike.** A Cyrillic "а" in a changed word is coloured like any change, but only in a link's name does it raise an alarm.
 - **Against every link.** Most new web addresses, e-mail addresses and @names are called out. The alarm is for names with other than Latin letters, names in
   code or in numbers, and an @ in front of the real one. `youtube.com.evil.example` is called out like any new link, without an alarm. Hashtags are not.
+- **For what is written under your videos.** A comment is public the moment it is sent, and Night Editor cannot delete it. You can, on YouTube. Google has
+  one permission for changing videos and for writing comments: who has allowed the one before version 0.3.0 has allowed the other. Both ask you first.
 - **For everything after an undo.** It brings back title, description, tags, picture, category and visibility, a schedule only while its time has not passed. A spoken language that YouTube had to be told
   stays. A picture that YouTube had picked comes back as one of your own, in the size YouTube shows. What was public may have been seen.
 - **For what a video says of itself.** A video file is sent as it is, with all that its maker wrote into it. The window tells you
