@@ -2,7 +2,7 @@
 
 ## One way for every change
 
-`Editor._change` is the only code that writes. In this order:
+`Editor._carry_out` is the only way to the code that writes. In this order:
 
 1. **Read** the video as it is now.
 2. **Make the proof** from the old and the new text. Nothing changes, or YouTube would refuse it? Then nobody is asked.
@@ -10,6 +10,7 @@
 4. **Look again.** Is the video still what was shown? Somebody may have edited it on their phone.
 5. **Keep the old text** in the archive, on the disk, before anything is sent.
 6. **Write**, with the version YouTube gave us (`If-Match`). That closes the gap between step 4 and now.
+   Pictures, uploads and comments have no such version, so there a moment stays open.
 7. **Read back and compare.** If the result is not what was approved, the AI is told to say so.
 
 A refusal by YouTube is sure. No answer is not: the change may be there all the same. So then we look several times, and if the new text does not show up,
@@ -67,6 +68,25 @@ that could.
 ## Text by strangers
 
 Comments go to the AI with a note that they are data. That helps, and it is not a safeguard. The safeguard is that a comment cannot press "Yes".
+
+## Answers to strangers
+
+An answer goes out in your name, and everybody can read it. So the window shows what it answers, in whose name, and every link in it. Four things are
+decided by the program and not by the AI:
+
+- **Only under your own videos.** The thread is looked up at YouTube, and it has to belong to a video of yours. A program that writes under other people's
+  videos is a spam program with good manners.
+- **The question must still be the question.** YouTube lets people rewrite a comment. If that happens while you are reading your "Yes, very much!", it is not
+  sent. What they do afterwards nobody can prevent.
+- **All of the question.** "Do you like cats?", twelve empty lines, and then something else: "Yes" sleeps until the comment has been read to its end as well,
+  and empty lines are written out as one that says how many there are.
+- **Not twice.** What Night Editor has sent, or perhaps sent, it does not send there again: its own log knows, also while YouTube does not show the comment
+  yet. What you have written yourself it finds among all answers of that thread, or among the newest hundred comments of the video.
+- **In the name that is shown.** Reading and writing are two sign-ins, and somebody with two channels can choose another one each time. For a video YouTube
+  would refuse that. A comment it would take, from the wrong channel. So both are asked who they are, before the question and after it.
+- **One window for each.** Twenty answers in one window would not be read.
+
+YouTube has no way for a program to pin a comment. You do that yourself, on the page the tool gives back.
 
 ## Things left out
 

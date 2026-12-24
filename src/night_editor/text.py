@@ -45,6 +45,7 @@ _BLANK: Final = {
     *(*range(0x1CD0, 0x1D00), *range(0x239B, 0x23B2), *range(0xFE00, 0xFE10), *range(0xE0100, 0xE01F0)),
 }
 _MARKS_MOST: Final = 4  # on one letter; no living script needs more
+_EMPTY_LINES: Final = re.compile(r"\n(?:[^\S\n]*\n){3,}")
 _GAP: Final = re.compile(r"[ \u3000]{4,}")  # the second one is the space of Japanese and Chinese, as wide as a letter
 
 
@@ -115,6 +116,11 @@ def _count_gap(found: re.Match[str]) -> str:
         n = len(list(run))
         said += f"\u27e8{n} {'' if char == ' ' else 'wide '}space{'' if n == 1 else 's'}\u27e9"
     return said
+
+
+def without_gaps(text: str) -> str:
+    """Many empty lines as one line that says so: what stands below them should not be out of sight."""
+    return _EMPTY_LINES.sub(lambda m: f"\n{_BRACKET}{m[0].count(chr(10)) - 1} empty lines\u27e9\n", text)
 
 
 def reveal(text: str) -> str:

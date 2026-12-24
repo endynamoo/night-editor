@@ -406,6 +406,8 @@ def test_settings_that_cannot_be_meant_stop_the_server(tmp_path: Path, text: str
     [
         ("DELETE", "videos"),
         ("DELETE", "comments"),
+        ("PUT", "comments"),
+        ("POST", "comments/setModerationStatus"),
         ("POST", "videos"),
         ("PUT", "channels"),
         ("GET", "members"),

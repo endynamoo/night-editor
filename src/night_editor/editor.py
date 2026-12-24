@@ -11,7 +11,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from itertools import islice
 from typing import Any, Literal
@@ -19,6 +19,7 @@ from typing import Any, Literal
 from filelock import FileLock, Timeout
 
 from night_editor.archive import Archive, Cutting
+from night_editor.comment import Comment, bare, problems, thread_of
 from night_editor.desk import Answer, Desk
 from night_editor.errors import NightEditorError
 from night_editor.files import FileError
@@ -27,7 +28,16 @@ from night_editor.ledger import Ledger
 from night_editor.picture import PictureError, Shot, drawn_anew, read, unfolded
 from night_editor.proof import Change, Moving, NewVideo, Picture, Proof
 from night_editor.text import hidden_characters
-from night_editor.youtube import CATEGORIES, DESCRIPTION_MOST, NoAnswer, Video, VideoText, YouTube, YouTubeError
+from night_editor.youtube import (
+    CATEGORIES,
+    DESCRIPTION_MOST,
+    Channel,
+    NoAnswer,
+    Video,
+    VideoText,
+    YouTube,
+    YouTubeError,
+)
 
 REASON_MOST = 300
 READ_BACK_TRIES = 4
@@ -62,6 +72,7 @@ class Done:
     change_id: str
     video: Video
     state: Literal["as approved", "sent as approved"] = "as approved"
+    comment: str = ""  # its id, if it is one that was written
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,6 +90,12 @@ class _Plan:
     is_done: Callable[[Video], bool]
     old_picture: bytes | None = None
     was_left: Callable[[], bool] = lambda: False  # somebody stopped waiting before anything could be there
+    new: Literal["", "video", "comment"] = ""  # what was not there before, so that there is no way back to it
+    made: dict[str, str] = field(default_factory=dict)  # what is known only after writing, for the log
+
+    @property
+    def way_out(self) -> str:
+        return "say that they can delete it on YouTube themselves" if self.new else "offer to undo it"
 
 
 def _closest(line: str, text: str) -> str:
@@ -314,9 +331,10 @@ class Editor:
         with self._turn(check):
             cutting = self._find(change_id)
             if not cutting.before:
+                what = "a comment" if "comment" in cutting.after else "an upload"
                 raise Refused(
-                    f"change {cutting.id} was an upload, and Night Editor cannot delete. The user can do that "
-                    "themselves in YouTube Studio"
+                    f"change {cutting.id} was {what}, and Night Editor cannot delete. The user can do that "
+                    "themselves on YouTube"
                 )
             question = f"Take back the change of {cutting.at[:10]}?"
             if "categories" in cutting.before:
@@ -394,6 +412,7 @@ class Editor:
             wish=hashlib.sha256(json.dumps([words, new.kept], sort_keys=True).encode()).hexdigest(),
             before={},
             after={"file": str(film.path), "sha256": film.sha256, **new.to_snippet()},
+            new="video",
             is_still=lambda: True,  # the file is looked at while it is sent, up to its last byte
             write=lambda: self.youtube.upload(film, new, for_kids=for_kids, check=still_wanted),
             is_done=lambda now: now.text.reads_as(new) and now.privacy == "private",
@@ -532,6 +551,90 @@ class Editor:
         )
         return self._carry_out(plan, check)
 
+    def write_comment(self, video_id: str, text: str, answers: str, reason: str, check: Callable[[], None]) -> Done:
+        """A comment under one of the user's own videos, or with `answers` an answer to that one there."""
+        text = text.replace("\r\n", "\n").strip()
+        if wrong := problems(text):
+            raise Refused("YouTube would not take this: " + "; ".join(wrong))
+        with self._turn(check):
+            return self._comment(video_id, text, answers, reason, check)
+
+    def _comment(self, video_id: str, text: str, answers: str, reason: str, check: Callable[[], None]) -> Done:
+        me = self._may_write()
+        video = self.youtube.video(video_id)
+        if video.privacy == "private":
+            raise Refused("YouTube takes no comments under a private video")
+        thread = thread_of(answers)
+        wish = hashlib.sha256(json.dumps(["comment", video.id, thread, bare(text)]).encode()).hexdigest()
+        if any(entry.fields.get("wish") == wish for entry in self.ledger.made()):  # YouTube may not show it yet
+            raise Refused(
+                "that very comment was sent there before, or perhaps sent. Look at the `comments`. If the user wants "
+                "to say it once more, it needs other words"
+            )
+
+        def look() -> tuple[Comment | None, bool]:
+            """What is answered, as it is now, and whether the channel has said the same there already."""
+            said, there = self._answered(video, answers) if answers else (None, self._under(video))
+            return said, any(_is_that(c, me.id, text) for c in there)
+
+        said, already = look()
+        if already:
+            raise Refused("your channel has written that very comment there already")
+        proof = Proof(
+            question="Send this answer?" if said else "Write this comment?",
+            target=f"As {me.title}, under {_target(video)}",
+            url=video.url,
+            changes=(Change("Answer" if said else "Comment", "", text),),
+            reason=_plain(reason),
+            still=self._still(video),
+            answers=f"{said.author}, {said.at[:10]}:\n{said.words}" if said else "",
+        )
+        made: dict[str, str] = {}
+
+        def write() -> str:
+            made["comment"] = self.youtube.write_comment(video, text, thread)
+            return video.id
+
+        def is_done(_: Video) -> bool:
+            if "comment" in made:
+                return _is_that(self.youtube.comment(made["comment"]), me.id, text)
+            now = self.youtube.thread(answers).replies if answers else self._under(video)
+            found = next((c for c in now if _is_that(c, me.id, text)), None)
+            if found:
+                made["comment"] = found.id
+            return found is not None
+
+        plan = _Plan(
+            tool="comment_write",
+            video=video,
+            proof=proof,
+            wish=wish,
+            before={},
+            after={"comment": text} | ({"answers": answers} if answers else {}),
+            # Somebody could write another comment into theirs while the answer to it is being read.
+            is_still=lambda: (
+                look() == (said, False)
+                and self.youtube.writer().id == me.id
+                and self._is_still(video, lambda now: now.text.title == video.text.title)
+            ),
+            write=write,
+            is_done=is_done,
+            new="comment",
+            made=made,
+        )
+        return self._carry_out(plan, check)
+
+    def _under(self, video: Video) -> tuple[Comment, ...]:
+        return tuple(self.youtube.comments(video.id, 100, replies=False))
+
+    def _answered(self, video: Video, comment_id: str) -> tuple[Comment, tuple[Comment, ...]]:
+        """The comment that is answered, and all answers that are there."""
+        thread = self.youtube.thread(comment_id)
+        found = next((c for c in thread.thread if c.id == comment_id), None)
+        if thread.video_id != video.id or found is None:
+            raise Refused("that comment is not under this video, or not any more")
+        return replace(found, likes=0, many_replies=0, replies=()), thread.replies
+
     @contextmanager
     def _turn(self, check: Callable[[], None]) -> Iterator[None]:
         """One change at a time, from the first look to the last, for all sessions of this user. Otherwise many calls at
@@ -574,9 +677,18 @@ class Editor:
         found = (c for change_id in reversed(made) if (c := self.archive.get(change_id)))
         return [replace(c, video_id=ids.get(c.id, c.video_id)) for c in islice(found, many)]
 
-    def _may_write(self) -> None:
+    def _may_write(self) -> Channel:
+        """In whose name. What is read and what is changed has to be the same channel."""
         if not self.youtube.can_write:
             raise Refused(_READ_ONLY)
+        reads, writes = self.youtube.channel(), self.youtube.writer()
+        if reads.id != writes.id:
+            raise Refused(
+                f"the two sign-ins are for two channels: it reads {reads.title} and would change {writes.title}. The "
+                "user can sign in again in a terminal, with the same channel both times: night-editor login, and "
+                "night-editor login --write"
+            )
+        return writes
 
     def _find(self, change_id: str | None) -> Cutting:
         made = self.changes(MANY)
@@ -651,8 +763,8 @@ class Editor:
         if not plan.is_still():
             self.ledger.append("not written", **about, why="changed meanwhile")
             raise Refused(
-                "the video was changed, or its time has passed, while the question was open. Nothing was written. Read "
-                "it again first"
+                "while the question was open, what it is about was changed, or its time has passed. Nothing was "
+                "written. Read it again first"
             )
         return self._write(plan, about)
 
@@ -686,33 +798,34 @@ class Editor:
                 self.ledger.append("not written", **about, why="given up")
             raise
         else:
-            self.ledger.append("written", **about)
+            self.ledger.append("written", **about, **plan.made)
             if plan.video and plan.old_picture is not None:  # there is nothing to compare it with, letter by letter
                 return Done(cutting.id, plan.video, "sent as approved")
 
         after, done = self._read_back(about["video"], plan.is_done) if about["video"] else (None, False)
         if after is not None and done:
             if lost:
-                self.ledger.append("written", **about, why=str(lost))
-            return Done(cutting.id, after)
+                self.ledger.append("written", **about, **plan.made, why=str(lost))
+            return Done(cutting.id, after, comment=plan.made.get("comment", ""))
         if lost:
             self.ledger.append("perhaps written", **about, why=str(lost))
-            where = "Read the video again in a minute" if plan.video else "Look at the newest `videos` in a minute"
+            where = {"video": "Look at the newest `videos`", "comment": "Look at the `comments`"}.get(
+                plan.new, "Read the video again"
+            )
             raise Refused(
-                f"it is not clear whether YouTube took change {cutting.id} ({lost}). {where}, tell the user, and offer "
-                "to undo it"
+                f"it is not clear whether YouTube took change {cutting.id} ({lost}). {where} in a minute, tell the "
+                f"user, and {plan.way_out}"
             ) from lost
         if after is None:
             self.ledger.append("not read back", **about)
             raise Refused(
-                f"change {cutting.id} was written, but the video {about['video']} could not be read afterwards. Tell "
-                "the user, and read it again in a minute"
+                f"change {cutting.id} was written, but {_what(plan, about['video'])} could not be read afterwards. "
+                "Tell the user, and read it again in a minute"
             )
         self.ledger.append("not as approved", **about)
-        way_out = "offer to undo it" if plan.video else "say that they can delete it in YouTube Studio"
         raise Refused(
-            f"YouTube took change {cutting.id}, but the video {after.id} does not read as approved. Tell the user, "
-            f"show them the video as it is now, and {way_out}"
+            f"YouTube took change {cutting.id}, but {_what(plan, after.id)} does not read as approved. Tell the user, "
+            f"show them how it is now, and {plan.way_out}"
         )
 
     def _read_back(self, video_id: str, is_done: Callable[[Video], bool]) -> tuple[Video | None, bool]:
@@ -723,12 +836,22 @@ class Editor:
             if turn:
                 self._pause(1)
             try:
-                now = self.youtube.video(video_id)
-                if is_done(now):
+                seen = self.youtube.video(video_id)
+                done = is_done(seen)
+                now = seen  # only what could be looked at whole says anything
+                if done:
                     return now, True
             except YouTubeError:
                 continue
         return now, False
+
+
+def _what(plan: _Plan, video_id: str) -> str:
+    return "the comment" if plan.new == "comment" else f"the video {video_id}"
+
+
+def _is_that(comment: Comment, channel_id: str, text: str) -> bool:
+    return comment.author_id == channel_id and bare(comment.text) == bare(text)
 
 
 def _no(answer: Answer) -> str:

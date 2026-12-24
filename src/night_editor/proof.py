@@ -85,6 +85,7 @@ class Proof:
     still: str = ""  # the picture of the video it is about, in base64
     moving: Moving | None = None  # or the video itself
     words: str = ""  # what it says there now, where that is not what changes
+    answers: str = ""  # the comment that is answered
 
     @property
     def fingerprint(self) -> str:
@@ -96,6 +97,8 @@ class Proof:
     def alarms(self) -> tuple[str, ...]:
         """What can deceive. All of these are always shown."""
         said: list[str] = []
+        if hidden_in(self.answers):
+            said.append("In the comment stands something nobody can see: look for \u27e8 \u27e9")
         for c in self.changes:
             name = c.field.lower()
             hidden = (hidden_in(c.after) - hidden_in(c.before)).total()  # one exchanged for another is a new one
@@ -144,6 +147,7 @@ class Proof:
             pictures=tuple(Picture(**{str(k): str(v) for k, v in p.items()}) for p in data.get("pictures", ())),
             still=str(data.get("still", "")),
             words=str(data.get("words", "")),
+            answers=str(data.get("answers", "")),
             moving=Moving(str(m["file"]), str(m["sha256"]), int(m["width"]), int(m["height"]), int(m["seconds"]))
             if (m := data.get("moving"))
             else None,
