@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from typing import Any, Final
 
-from night_editor.text import hidden_characters, is_odd, links, name_ends, reveal
+from night_editor.text import hidden_in, is_odd, links, name_ends, reveal
 
 LINK_SHOWN: Final = 110
 ODD_SHOWN: Final = 3
@@ -62,7 +62,7 @@ class Proof:
         said: list[str] = []
         for c in self.changes:
             name = c.field.lower()
-            hidden = hidden_characters(c.after) - hidden_characters(c.before)
+            hidden = (hidden_in(c.after) - hidden_in(c.before)).total()  # one exchanged for another is a new one
             if hidden > 0:
                 many = "1 character" if hidden == 1 else f"{hidden} characters"
                 said.append(f"{many} in the new {name} that nobody can see: look for \u27e8 \u27e9")

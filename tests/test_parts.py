@@ -244,6 +244,11 @@ def test_a_text_may_begin_with_a_mark() -> None:
     assert reveal("\u0e31a") == "\u27e8U+0E31\u27e9a"
 
 
+def test_a_hidden_character_exchanged_for_another_is_a_new_one() -> None:
+    alarms = Proof("?", "t", "u", (Change("Title", "one \u200b two", "one two\u202e x"),)).alarms
+    assert alarms == ("1 character in the new title that nobody can see: look for \u27e8 \u27e9",)
+
+
 def test_gaps_of_wide_spaces_are_counted_as_well() -> None:
     assert reveal("a" + "\u3000" * 250 + "b") == "a\u27e8250 wide spaces\u27e9b"
     assert reveal("a   \u3000b") == "a\u27e83 spaces\u27e9\u27e81 wide space\u27e9b"

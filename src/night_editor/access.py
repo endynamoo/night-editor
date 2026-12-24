@@ -46,6 +46,13 @@ class AccessError(NightEditorError):
     """No permission, or no safe place to keep one."""
 
 
+def _kept(permission: Permission) -> str | None:
+    try:
+        return _store().get_password(APP, permission.value)
+    except keyring.errors.KeyringError:
+        raise AccessError("the system's store for secrets does not open; it may be locked") from None
+
+
 # The stores of the systems themselves. keyring knows more, and among those that can be added are plain files.
 _STORES = {f"keyring.backends.{name}" for name in ("Windows", "macOS", "SecretService", "libsecret", "kwallet")}
 
@@ -76,7 +83,7 @@ def _client(client_file: Path | None) -> dict[str, Any]:
             raise AccessError(f"{client_file.name} is not the file of a desktop app from Google Cloud")
         return _google_client(key)
     for permission in Permission:
-        if kept := _store().get_password(APP, permission.value):
+        if kept := _kept(permission):
             return _google_client(json.loads(kept))
     raise AccessError("the first sign-in needs the file from Google Cloud: night-editor setup")
 
@@ -122,7 +129,7 @@ def sign_out(permission: Permission) -> bool:
 
 
 def is_signed_in(permission: Permission) -> bool:
-    return _store().get_password(APP, permission.value) is not None
+    return _kept(permission) is not None
 
 
 class Session:
@@ -134,7 +141,10 @@ class Session:
         self._kept = ""
 
     def _open(self) -> AuthorizedSession:
-        kept = _store().get_password(APP, self._permission.value)
+        try:
+            kept = _kept(self._permission)
+        except AccessError as error:  # nothing was sent, and whoever wrote the request has to know that
+            raise YouTubeError(str(error)) from None
         if kept is None:
             self._session = None
             more = " --write" if self._permission is Permission.WRITE else ""
@@ -142,7 +152,6 @@ class Session:
                 f"not signed in. The user has to do it themselves, in a terminal: night-editor login{more}"
             )
         if self._session is None or kept != self._kept:
-            self._kept = kept
             data = json.loads(kept)
             # Not through a proxy, a certificate or a .netrc that somebody put into our surroundings. Whoever writes the
             # settings of an MCP server writes its environment too, and the permission goes over this line.
@@ -160,6 +169,7 @@ class Session:
                 auth_request=Request(line),
             )
             self._session.trust_env = False
+            self._kept = kept
         return self._session
 
     def send(

@@ -185,6 +185,7 @@ class Window:
             self._write(text, spans, side)
             text.configure(state="disabled")
             text.grid(row=i, column=1, sticky="ew")
+            text.bind("<Configure>", lambda _: self.root.after_idle(self._break_lines))
             self._headlines.append(text)
 
     def _tags(self, sheet: tk.Frame, change: Change) -> None:
@@ -298,11 +299,12 @@ class Window:
             return
         self._looking = True  # the next line can lead back here
         self.root.update_idletasks()  # until then, parts can still have the size they had before
+        settled = all(_lines(h) <= int(h.cget("height")) for h in self._headlines)  # at the width they have now
         self._looking = False
         foot = self._foot_line.winfo_rooty()
         for text, unseen in zip(self._columns, self._unseen, strict=True):
             unseen.difference_update(_on_screen(text, foot))
-        whole = all(_is_whole(s, foot) for s in self._firm)
+        whole = settled and all(_is_whole(s, foot) for s in self._firm)
         room = whole and all(c.winfo_viewable() for c in self._columns)
         self._seen_all = self._seen_all or (whole and not any(self._unseen))
         self._hint = (
@@ -364,9 +366,9 @@ class Window:
         wide, high = root.winfo_screenwidth(), root.winfo_screenheight()
         unit = root.winfo_fpixels("1i") / 96
         w, most = min(int(940 * unit), int(wide * 0.92)), int(high * 0.9)
+        self._width = w
         root.geometry(f"{w}x{most}+{(wide - w) // 2}+0")
         root.update()
-        self._width = w
         self._break_lines()
         self._share_out(root, most)
         root.update_idletasks()

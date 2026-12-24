@@ -28,7 +28,8 @@ If you find a way round one of these, please report it.
 - **Against somebody who rewrites the log.** Each line carries the hash of the one before. That finds accidents and careless edits. Who can write the
   file can also compute the whole chain anew, or cut it off. If you need more, keep the last hash that `night-editor log` prints somewhere else.
 - **Against every hidden character.** What is drawn is up to the font. We write out what Unicode calls invisible, what Windows' own font draws as nothing (we
-  looked at 30,000 characters), and accents piled on one letter. Another font can have other gaps. The changed words are coloured in any case.
+  looked at 30,000 characters), and accents piled on one letter. Another font can have other gaps. One mark is let through on purpose: U+FE0F, which
+  keyboards put behind a symbol to make it an emoji. A long row of emoji could carry a few letters that way. Changed words are coloured in any case.
 - **Against letters that look alike.** A Cyrillic "а" in a word is coloured like any change, but only in a link's name does it raise an alarm.
 - **Against every link.** Most new web addresses, e-mail addresses and @names are called out. The alarm is for names with other than Latin letters, names in
   code or in numbers, and an @ in front of the real one. `youtube.com.evil.example` is called out like any new link, without an alarm. Hashtags are not.
@@ -84,7 +85,8 @@ The first version was reviewed twice before it was published, both times by an A
 - The second attacked those fixes and looked for more. It found no way to change a video without a "Yes", and none to a permission. But text could still be
   hidden, an alarm could carry the attacker's own words, one call could hold up all sessions, and a change could be logged as not made although it was.
 
-All of it is closed, and the attacks are tests now (`grep -rn "review" tests`).
+The fixes of the second round were looked at once more, which brought up four small things. What was found is closed, but for the emoji mark named above, and the
+attacks are tests now (`grep -rn "review" tests`).
 
 ## Reporting
 

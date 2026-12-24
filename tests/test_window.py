@@ -12,7 +12,7 @@ import pytest
 from night_editor.cli import DEMO
 from night_editor.look import DAY, NIGHT
 from night_editor.proof import Change, Proof
-from night_editor.window import PAD, SLEEP_MS, Window, _number, _on_screen
+from night_editor.window import PAD, SLEEP_MS, Window, _lines, _number, _on_screen
 
 pytestmark = pytest.mark.window
 
@@ -247,6 +247,20 @@ def test_yes_does_not_wake_on_a_layout_that_is_not_finished(
                 assert all(s.winfo_height() >= s.winfo_reqheight() for s in w._firm)
                 break
     assert woke
+
+
+def test_a_title_that_needs_another_line_is_not_whole(opened: Callable[[Proof], Window]) -> None:
+    """After a resize a title can need a line more than its box has, and the box is there whole all the same."""
+    w = opened(Proof("Change?", "T", "u", (Change("Title", "a " * 50, "Another rather long title " * 6),)))
+    title = w._headlines[1]
+    w._break_lines = lambda: None  # type: ignore[method-assign]  # else it puts that right by itself
+    title.configure(height=_lines(title) - 1)
+    w._slept, w._seen_all = True, False
+    w._look_around()
+    assert not w._yes.awake
+    title.configure(height=_lines(title))
+    w._look_around()
+    assert w._yes.awake
 
 
 def test_the_tags_stand_in_their_new_order(opened: Callable[[Proof], Window]) -> None:

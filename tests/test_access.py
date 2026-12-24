@@ -18,7 +18,7 @@ from requests import ConnectionError as NoNet
 
 from night_editor import access
 from night_editor.access import AccessError, Permission, Session
-from night_editor.youtube import DATA, YouTubeError
+from night_editor.youtube import DATA, NoAnswer, YouTubeError
 
 TOKEN = "1//a-refresh-token-nobody-may-see"
 
@@ -189,6 +189,18 @@ def test_signing_out_ends_a_running_session(store: Store, monkeypatch: pytest.Mo
     access.sign_out(Permission.READ)
     with pytest.raises(YouTubeError, match="not signed in"):
         session.send("GET", DATA + "videos", {}, None, {})
+
+
+def test_a_locked_store_is_said_and_nothing_counts_as_sent(store: Store, monkeypatch: pytest.MonkeyPatch) -> None:
+    def locked(*_: object) -> None:
+        raise keyring.errors.KeyringLocked
+
+    monkeypatch.setattr(store, "get_password", locked)
+    with pytest.raises(YouTubeError, match="may be locked") as said:
+        Session(Permission.WRITE).send("PUT", DATA + "videos", {}, {}, {})
+    assert not isinstance(said.value, NoAnswer)
+    with pytest.raises(AccessError, match="may be locked"):
+        access.is_signed_in(Permission.WRITE)
 
 
 def test_without_a_sign_in_the_model_learns_whose_turn_it_is(store: Store) -> None:

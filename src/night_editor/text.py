@@ -5,6 +5,7 @@ from __future__ import annotations
 import difflib
 import re
 import unicodedata
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 from itertools import groupby
@@ -99,8 +100,13 @@ def _hidden(text: str) -> list[bool]:
     return said
 
 
+def hidden_in(text: str) -> Counter[str]:
+    """Which characters nobody can see, and how many of each."""
+    return Counter(char for char, hidden in zip(text, _hidden(text), strict=True) if hidden)
+
+
 def hidden_characters(text: str) -> int:
-    return sum(_hidden(text))
+    return hidden_in(text).total()
 
 
 def _count_gap(found: re.Match[str]) -> str:
