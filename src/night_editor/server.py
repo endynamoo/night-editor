@@ -15,9 +15,11 @@ from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
 
 from night_editor import __version__
+from night_editor.archive import Cutting
 from night_editor.editor import REASON_MOST, SWAPS_MOST, Done, Editor, Swap
 from night_editor.errors import NightEditorError
 from night_editor.ledger import LedgerBroken
+from night_editor.text import side_by_side
 from night_editor.youtube import DESCRIPTION_MOST, Video
 
 INSTRUCTIONS: Final = """\
@@ -57,7 +59,6 @@ class Replacement(BaseModel):
 def _video(video: Video, *, whole: bool) -> dict[str, Any]:
     shown: dict[str, Any] = {
         "id": video.id,
-        "url": video.url,
         "title": video.text.title,
         "privacy": video.privacy,
         "published_at": video.published_at,
@@ -66,12 +67,28 @@ def _video(video: Video, *, whole: bool) -> dict[str, Any]:
         "comments": video.comments,
     }
     if whole:
-        shown |= {"description": video.text.description, "tags": list(video.text.tags)}
+        shown |= {"url": video.url, "description": video.text.description, "tags": list(video.text.tags)}
     return shown
 
 
 def _done(done: Done) -> dict[str, Any]:
-    return {"change_id": done.change_id, "state": done.state, "video": _video(done.video, whole=True)}
+    """Not the whole video: the AI has just written those words, and they were compared."""
+    return {"change_id": done.change_id, "state": done.state, "title": done.video.text.title, "url": done.video.url}
+
+
+def _change(cutting: Cutting) -> dict[str, Any]:
+    """What was changed and nothing else. With ten whole descriptions, old and new, the AI would read a small book."""
+    changed = {}
+    for field, after in cutting.after.items():
+        before = cutting.before.get(field)
+        if before == after:
+            continue
+        if field == "description":
+            rows = [r for r in side_by_side(before or "", after) if r.kind != "same"]
+            before = "\n".join(r.before for r in rows if r.before is not None)
+            after = "\n".join(r.after for r in rows if r.after is not None)  # noqa: PLW2901
+        changed[field] = {"before": before, "after": after}
+    return {"id": cutting.id, "at": cutting.at, "video_id": cutting.video_id, "changed": changed}
 
 
 P = ParamSpec("P")
@@ -118,10 +135,11 @@ def build(editor: Editor, today: Callable[[], date] = date.today) -> MCPServer:
 
     @server.tool(title="Day by day", annotations=_READ)
     @_plain
-    def stats(days: Annotated[int, Field(ge=1, le=365)] = 28, video_id: VideoId | None = None) -> list[dict[str, Any]]:
+    def stats(days: Annotated[int, Field(ge=1, le=365)] = 28, video_id: VideoId | None = None) -> dict[str, Any]:
         """Views, minutes watched, average seconds watched and new subscribers for each day, for the channel or one
         video. YouTube is two or three days behind; the numbers in `video` are newer."""
-        return youtube.daily(days, video_id, today())
+        rows = youtube.daily(days, video_id, today())
+        return {"columns": list(rows[0]) if rows else [], "rows": [list(row.values()) for row in rows]}
 
     @server.tool(title="Comments", annotations=_READ)
     @_plain
@@ -162,8 +180,8 @@ def build(editor: Editor, today: Callable[[], date] = date.today) -> MCPServer:
     @server.tool(title="Changes so far", annotations=_READ)
     @_plain
     def changes(many: Annotated[int, Field(ge=1, le=50)] = 10) -> list[dict[str, Any]]:
-        """The last changes made through Night Editor, newest first, with the words before and after."""
-        return [asdict(c) for c in editor.changes(many)]
+        """The last changes made through Night Editor, newest first. Of a description only the lines that differ."""
+        return [_change(c) for c in editor.changes(many)]
 
     @server.tool(title="Take a change back", annotations=_CHANGE)
     @_plain

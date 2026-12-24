@@ -33,7 +33,7 @@ Taking it back: night-editor logout, or https://myaccount.google.com/permissions
 
 NO_WINDOW = """\
 this Python cannot open windows (it has no tkinter), so nobody could ever say yes. Install it with one that can:
-  uv tool install --force --managed-python git+https://github.com/endynamoo/night-editor"""
+  uv tool install --force --managed-python --python 3.13 git+https://github.com/endynamoo/night-editor"""
 
 DEMO = Proof(
     question="Change this video?",
