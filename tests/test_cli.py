@@ -35,6 +35,13 @@ def test_login_without_a_file_says_what_is_missing(
     assert "night-editor setup" in capsys.readouterr().err
 
 
+def test_a_python_without_windows_is_said(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """Homebrew's Python, for one. Found by the first run on GitHub: there every question would have ended in a No."""
+    monkeypatch.setattr("importlib.util.find_spec", lambda _: None)
+    assert cli.main(["demo"]) == 2
+    assert "--managed-python" in capsys.readouterr().err
+
+
 def test_the_log_for_the_person(places: Places, capsys: pytest.CaptureFixture[str]) -> None:
     Ledger(places.ledger).append("answered", tool="video_edit", video="aaaaaaaaaaa", answer="no")
     assert cli.main(["log"]) == 0

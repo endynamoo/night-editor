@@ -59,7 +59,8 @@ cd night-editor
 uv run night-editor demo
 ```
 
-You need [uv](https://docs.astral.sh/uv/) and Python 3.11 or newer. On Linux, Python needs its `tkinter` package.
+You need [uv](https://docs.astral.sh/uv/). It brings a Python that can open windows (`--managed-python` below); the ones of Homebrew and of many Linux
+systems cannot.
 
 ## Use it
 
@@ -68,7 +69,7 @@ You need [uv](https://docs.astral.sh/uv/) and Python 3.11 or newer. On Linux, Py
 2. **Install it and sign in**, first for reading, then for changing if you want that:
 
    ```bash
-   uv tool install git+https://github.com/endynamoo/night-editor
+   uv tool install --managed-python git+https://github.com/endynamoo/night-editor
    night-editor login --client client_secret.json
    night-editor login --write
    ```

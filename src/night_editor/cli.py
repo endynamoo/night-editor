@@ -10,7 +10,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from night_editor import __version__
-from night_editor.desk import Answer, WindowDesk
+from night_editor.desk import Answer, WindowDesk, can_draw
 from night_editor.errors import NightEditorError
 from night_editor.ledger import Ledger
 from night_editor.proof import Change, Proof
@@ -30,6 +30,10 @@ Night Editor needs a key of your own to YouTube. It takes some minutes, once.
 
 Taking it back: night-editor logout, or https://myaccount.google.com/permissions
 """
+
+NO_WINDOW = """\
+this Python cannot open windows (it has no tkinter), so nobody could ever say yes. Install it with one that can:
+  uv tool install --force --managed-python git+https://github.com/endynamoo/night-editor"""
 
 DEMO = Proof(
     question="Change this video?",
@@ -97,6 +101,7 @@ def _status() -> int:
     print(f"Night Editor {__version__}, {shutil.which('night-editor') or sys.executable}")
     for permission in Permission:
         print(f"  {permission.value:<8} {'allowed' if is_signed_in(permission) else 'not allowed'}")
+    print(f"  window   {'can be opened' if can_draw() else NO_WINDOW}")
     print(f"  limits   {settings.changes_a_day} changes a day, {settings.answer_seconds} seconds to answer")
     print(f"           (yours to change: {places.config})")
     print(f"  today    {Ledger(places.ledger).made_today()} changed")
@@ -116,6 +121,8 @@ def _log() -> int:
 
 
 def _demo() -> int:
+    if not can_draw():
+        raise NightEditorError(NO_WINDOW)
     answer = WindowDesk(120).ask(DEMO, lambda: None)
     print(f"You said: {answer.value}. This was only a demo, nothing was sent anywhere.")
     return 1 if answer is Answer.BROKEN else 0

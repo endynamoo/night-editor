@@ -6,6 +6,7 @@ thread, which belongs to the server; and whatever goes wrong with a window then 
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import secrets
@@ -31,6 +32,11 @@ class Answer(Enum):
 class Desk(Protocol):
     def ask(self, proof: Proof, check: Callable[[], None]) -> Answer:
         """Shows the proof and waits. `check` raises when nobody waits for the answer any more."""
+
+
+def can_draw() -> bool:
+    """Whether this Python can open windows at all. Those of Homebrew and of many Linux systems come without tkinter."""
+    return importlib.util.find_spec("_tkinter") is not None
 
 
 # All the window's program gets of our surroundings: what a system needs to open a window, and nothing that names a
