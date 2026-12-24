@@ -9,6 +9,8 @@
 3. **Only your channel, and never a deletion.** All requests go through one list (`_READS`, `_READS_WITH_WRITE`, `_WRITES` in `youtube.py`).
 4. **No permission leaves the server.** Not in a tool's answer, not in an error, not in the log.
 5. **No setting turns the question off.** The settings file knows two numbers, and refuses to start with anything else in it.
+6. **No nagging.** What you said no to is not asked again on the same day, however it is explained, and the questions of a day have a limit.
+7. **No detour.** The connection to Google ignores proxies and certificates from the environment: whoever writes an MCP server's settings writes that too.
 
 If you find a way round one of these, please report it.
 
@@ -16,6 +18,7 @@ If you find a way round one of these, please report it.
 
 - **Against programs that run as you.** The permissions lie in your system's store (Credential Manager, Keychain, Secret Service). Other programs
   of yours can ask that store as well, and could change Night Editor's own files. That includes an AI with a shell.
+- **Against an AI that moves your mouse.** If you let an AI control your screen ("computer use"), it can press "Yes" like you do. Do not combine the two.
 - **Against YouTube's permissions.** Google has no "may change, may never delete". Someone who steals the write permission can delete. Night
   Editor itself has no code for it.
 - **Against a log that is cut off at the end.** The chain shows changed, missing and swapped lines, not lines taken off the end. Note the last hash

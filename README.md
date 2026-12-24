@@ -21,10 +21,11 @@ the *change* instead of the command, and did not find it. What is easy to get wr
 | | |
 |---|---|
 | **You see the change, not the call** | Old and new side by side, changed words marked, what stays the same folded away |
-| **New and missing links are called out** | And characters nobody can see are written out: `⟨U+200B⟩` |
+| **New and missing links are called out** | So are names with look-alike letters, and characters nobody can see are written out: `⟨U+200B⟩` |
 | **"Yes" has to be earned** | It wakes up only when every change has been on your screen. Enter, Escape and silence mean No |
 | **What you saw is what is sent** | If the video changed while you were reading, nothing is written |
 | **Nothing gets lost** | All fields are sent back whole, the result is read back and compared, and every change can be undone |
+| **A no stays a no** | The same change is not asked again that day, and nobody is asked until they are tired |
 | **It cannot delete** | Every request goes through one list of allowed calls. There is no delete on it |
 | **It keeps a log** | Each line carries the hash of the one before. If the log is broken, nothing more is changed |
 | **It never sees your password** | You sign in at Google. Permissions stay in your system's own store, and no tool can show them |
