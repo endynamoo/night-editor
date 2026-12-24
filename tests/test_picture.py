@@ -214,6 +214,15 @@ def test_what_a_short_is(office: Office, wide: str | None, high: str | None, lon
     assert office.editor.youtube.video(FILM).short is short
 
 
+def test_no_two_requests_for_a_picture_have_the_same_address(office: Office) -> None:
+    """The clock of some computers stands still for several of them."""
+    video = office.editor.youtube.video(FILM)
+    for _ in range(50):
+        office.editor.youtube.picture(video)
+    asked = [url for url in office.site.looked if "maxres" in url]
+    assert len(set(asked)) == len(asked) == 50
+
+
 def test_the_old_picture_does_not_come_out_of_a_cache(office: Office, file: Path) -> None:
     """Found on the real channel: for two hours after a change YouTube's plain address still gave the one before."""
     office.desk.answer = Answer.YES

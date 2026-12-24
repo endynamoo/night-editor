@@ -474,6 +474,8 @@ class Window:
         self._bar.create_rectangle(0, 0, width, 3, fill=self.look.lamp, width=0)
         self._left -= 1
         self._next = self.root.after(1000, self._tick)
+        if not self._seen_all:  # on a busy computer a part can find its place after the last look
+            self._look_around()
 
     def _answer(self, word: str) -> None:
         self.said = word

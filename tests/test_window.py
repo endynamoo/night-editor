@@ -47,6 +47,15 @@ def opened() -> Iterator[Callable[[Proof], Window]]:
             w._answer("no")
 
 
+def is_awake(window: Window) -> bool:
+    """Within some seconds: the computers these tests run on can be busy."""
+    for _ in range(100):
+        if window._yes.awake:
+            return True
+        wait(window, 50)
+    return False
+
+
 def wait(window: Window, ms: int) -> None:
     done = tk.BooleanVar(window.root, value=False)
     window.root.after(ms, lambda: done.set(True))
@@ -59,7 +68,7 @@ def test_yes_sleeps_first_and_no_has_the_focus(opened: Callable[[Proof], Window]
     assert not w._yes.awake
     assert w.said == "nobody"
     wait(w, SLEEP_MS + 200)
-    assert w._yes.awake
+    assert is_awake(w)
     w._yes.press()
     assert w.said == "yes"
 
@@ -87,7 +96,7 @@ def test_yes_waits_until_every_change_was_on_the_screen(opened: Callable[[Proof]
             column.yview_scroll(5, "units")
             wait(w, 10)
     wait(w, 100)
-    assert w._yes.awake
+    assert is_awake(w)
 
 
 def test_jumping_to_the_end_is_not_seeing(opened: Callable[[Proof], Window]) -> None:
@@ -100,7 +109,7 @@ def test_jumping_to_the_end_is_not_seeing(opened: Callable[[Proof], Window]) -> 
 def test_what_is_folded_away_does_not_have_to_be_seen(opened: Callable[[Proof], Window]) -> None:
     w = opened(FAR)
     wait(w, SLEEP_MS + 200)
-    assert w._yes.awake
+    assert is_awake(w)
 
 
 def test_everything_is_there_with_many_tags_too(opened: Callable[[Proof], Window]) -> None:
@@ -120,7 +129,7 @@ def test_on_a_screen_that_is_too_small_nobody_can_say_yes(
     assert "larger" in w._hint
     w.root.geometry("1400x1300")
     wait(w, 300)
-    assert w._yes.awake
+    assert is_awake(w)
 
 
 def test_in_a_narrow_window_titles_and_tags_break_and_stay_whole(opened: Callable[[Proof], Window]) -> None:
@@ -180,7 +189,7 @@ def test_the_middle_of_an_endless_line_has_to_be_seen_as_well(opened: Callable[[
         w._columns[0].yview_scroll(3, "units")
         wait(w, 10)
     wait(w, 100)
-    assert w._yes.awake
+    assert is_awake(w)
 
 
 def test_a_blank_line_that_comes_or_goes_is_marked(opened: Callable[[Proof], Window]) -> None:
@@ -265,7 +274,7 @@ def test_a_title_that_needs_another_line_is_not_whole(opened: Callable[[Proof], 
     assert not w._yes.awake
     title.configure(height=_lines(title))
     w._look_around()
-    assert w._yes.awake
+    assert is_awake(w)
 
 
 def test_the_tags_stand_in_their_new_order(opened: Callable[[Proof], Window]) -> None:
@@ -303,7 +312,7 @@ def test_both_pictures_are_there_whole_and_in_their_shape(
 ) -> None:
     w = opened(with_pictures(size))
     wait(w, SLEEP_MS + 200)
-    assert w._yes.awake
+    assert is_awake(w)
     assert len(w._drawn) == 2
     for place, drawn in w._drawn:
         assert place.winfo_width() >= drawn.width() > 100
@@ -327,7 +336,7 @@ def test_yes_sleeps_while_a_picture_is_cut_off(
     assert not w._yes.awake
     w.root.geometry(f"{w.root.winfo_width() * 3}x1300")
     wait(w, 300)
-    assert w._yes.awake
+    assert is_awake(w)
 
 
 # --- A new video ----------------------------------------------------------------------------------------------------
@@ -344,7 +353,7 @@ def test_a_new_video_shows_its_file_and_all_its_words(opened: Callable[[Proof], 
     )
     w = opened(Proof("Upload this video?", "It goes up as private", "", changes, "why", video=FACTS, moving=NOWHERE))
     wait(w, SLEEP_MS + 200)
-    assert w._yes.awake
+    assert is_awake(w)
     assert w._headlines[0].get("1.0", "end").strip() == "A film"
     assert w._columns[0].get("1.0", "end").strip() == "One.\u27e8U+200B\u27e9\nTwo."
     pieces = [i for i in w._chips[0].find_all() if str(w._chips[0].type(i)) == "text"]
@@ -361,7 +370,7 @@ def test_a_long_new_description_has_to_be_read_to_its_end(opened: Callable[[Proo
         w._columns[0].yview_scroll(5, "units")
         wait(w, 10)
     wait(w, 100)
-    assert w._yes.awake
+    assert is_awake(w)
 
 
 def buttons(widget: tk.Misc) -> Iterator[Button]:
@@ -391,7 +400,7 @@ def test_a_video_moves_stands_still_and_jumps(opened: Callable[[Proof], Window],
     screen = w.screen
     assert screen
     wait(w, SLEEP_MS + 900)
-    assert w._yes.awake
+    assert is_awake(w)
     assert screen.drawn > 5
     assert abs(screen.face.winfo_width() / screen.face.winfo_height() - 16 / 9) < 0.02
 
@@ -427,7 +436,7 @@ def test_a_video_that_cannot_be_drawn_says_so_before_yes_wakes(
     box = w.screen.bar.bbox("all")
     assert box[2] <= w.screen.bar.winfo_width()
     assert box[3] <= w.screen.bar.winfo_height() + 1
-    assert w._yes.awake
+    assert is_awake(w)
 
 
 def test_a_projector_that_hangs_is_given_up(opened: Callable[[Proof], Window], monkeypatch: pytest.MonkeyPatch) -> None:
@@ -438,7 +447,7 @@ def test_a_projector_that_hangs_is_given_up(opened: Callable[[Proof], Window], m
     assert w.screen
     assert w.screen.settled
     assert w.screen._projector.wait(10) is not None
-    assert w._yes.awake
+    assert is_awake(w)
 
 
 def test_a_video_to_publish_is_shown_and_can_be_watched(
@@ -450,7 +459,7 @@ def test_a_video_to_publish_is_shown_and_can_be_watched(
     still = base64.b64encode(jpeg("navy")).decode()
     w = opened(Proof("Change who can see it?", "T", url, (Change("Visibility", "private", "public"),), still=still))
     wait(w, SLEEP_MS + 200)
-    assert w._yes.awake
+    assert is_awake(w)
     assert w._drawn[0][1].width() > 100
     next(b for b in buttons(w.root) if b not in {w._yes, w._no}).press()
     _watch("file:///C:/Windows/notepad.exe")

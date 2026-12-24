@@ -6,7 +6,7 @@ Every request goes through `YouTube._call`, which knows a short list of what may
 from __future__ import annotations
 
 import re
-import time
+import secrets
 import unicodedata
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
@@ -358,7 +358,7 @@ class YouTube:
         For two hours after a change the plain address still gives the old one. One nobody has asked for yet does not.
         """
         for url in video.pictures:
-            if data := self._look(url if "?" in url else f"{url}?now={time.time_ns()}"):
+            if data := self._look(url if "?" in url else f"{url}?fresh={secrets.token_hex(8)}"):
                 return data
         raise YouTubeError("the picture the video has now could not be read")
 
