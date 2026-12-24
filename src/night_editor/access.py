@@ -55,6 +55,11 @@ def _store() -> keyring.backend.KeyringBackend:
     return store
 
 
+def _google_client(key: Mapping[str, Any]) -> dict[str, Any]:
+    """Only the name and the secret are taken. The addresses are ours: others would send the sign-in somewhere else."""
+    return {"installed": {"client_id": key["client_id"], "client_secret": key["client_secret"], **_GOOGLE}}
+
+
 def _client(client_file: Path | None) -> dict[str, Any]:
     """The user's own key: out of the file from Google Cloud, or the one of the other permission."""
     if client_file is not None:
@@ -62,13 +67,13 @@ def _client(client_file: Path | None) -> dict[str, Any]:
             data = json.loads(client_file.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             raise AccessError(f"{client_file.name} cannot be read") from None
-        if not isinstance(data, dict) or "installed" not in data:
+        key = data.get("installed") if isinstance(data, dict) else None
+        if not isinstance(key, dict) or not all(isinstance(key.get(k), str) for k in ("client_id", "client_secret")):
             raise AccessError(f"{client_file.name} is not the file of a desktop app from Google Cloud")
-        return data
+        return _google_client(key)
     for permission in Permission:
         if kept := _store().get_password(APP, permission.value):
-            one = json.loads(kept)
-            return {"installed": {"client_id": one["client_id"], "client_secret": one["client_secret"], **_GOOGLE}}
+            return _google_client(json.loads(kept))
     raise AccessError("the first sign-in needs the file from Google Cloud: night-editor setup")
 
 
@@ -79,6 +84,7 @@ def sign_in(permission: Permission, client_file: Path | None = None) -> None:
         flow = InstalledAppFlow.from_client_config(
             client, scopes=list(permission.scopes), autogenerate_code_verifier=True
         )
+        flow.oauth2session.trust_env = False  # as in Session: no proxy out of the surroundings
         given = flow.run_local_server(
             port=0,
             open_browser=True,

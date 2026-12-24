@@ -158,7 +158,7 @@ def build(editor: Editor, today: Callable[[], date] = date.today) -> MCPServer:
     @_plain
     def changes(many: Annotated[int, Field(ge=1, le=50)] = 10) -> list[dict[str, Any]]:
         """The last changes made through Night Editor, newest first, with the words before and after."""
-        return [asdict(c) for c in editor.archive.newest(many)]
+        return [asdict(c) for c in editor.changes(many)]
 
     @server.tool(title="Take a change back", annotations=_CHANGE)
     @_plain

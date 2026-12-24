@@ -1,7 +1,8 @@
 """The ledger: what was asked, what was answered, what was done. Each line carries the hash of the one before.
 
-A line changed, taken out or put in between breaks the chain, and `verify` names the place. Cutting lines off
-the end does not: for that, keep the last hash somewhere else (`night-editor log` prints it).
+A line changed, taken out or put in between breaks the chain, and `verify` names the place. That finds accidents and
+careless edits. Who can write the file can also compute the chain anew or cut it off: against that, keep the last hash
+somewhere else (`night-editor log` prints it).
 """
 
 from __future__ import annotations

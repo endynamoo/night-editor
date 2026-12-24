@@ -6,19 +6,26 @@ import difflib
 import hashlib
 import json
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from typing import Literal
+
+from filelock import FileLock, Timeout
 
 from night_editor.archive import Archive, Cutting
 from night_editor.desk import Answer, Desk
 from night_editor.errors import NightEditorError
 from night_editor.ledger import Ledger
 from night_editor.proof import Change, Proof
+from night_editor.text import hidden_characters
 from night_editor.youtube import ChangedMeanwhile, Video, VideoText, YouTube, YouTubeError
 
 REASON_MOST = 300
 READ_BACK_TRIES = 4
+MANY = 10_000
+WRITTEN = ("written", "perhaps written")
+WAIT_FOR_A_TURN = 600  # seconds, while another question is open
 ASKS_FOR_A_CHANGE = 2  # so many questions for each change a day allows: nobody is asked until they are tired
 
 _READ_ONLY = (
@@ -62,20 +69,31 @@ def _tags(tags: tuple[str, ...]) -> str:
 
 
 def make_proof(video: Video, after: VideoText, question: str, reason: str) -> Proof:
-    """What is shown comes out of the very object that is sent."""
+    """What is shown comes out of the very object that is sent, and nothing that differs may be missing."""
     before = video.text
+    if hidden_characters(reason) or "\n" in reason.strip():
+        raise Refused("`reason` is one plain sentence, without hidden characters or line breaks")
     fields = (
         Change("Title", before.title, after.title),
         Change("Description", before.description, after.description),
         Change("Tags", _tags(before.tags), _tags(after.tags)),
         Change("Spoken language", before.spoken or "not set", after.spoken or "not set"),
     )
+    differ = (
+        before.title != after.title,
+        before.description != after.description,
+        before.tags != after.tags,
+        before.spoken != after.spoken,
+    )
+    rest = [{k: v for k, v in x.kept.items() if k != "defaultAudioLanguage"} for x in (before, after)]
+    if rest[0] != rest[1] or any(d and c.before == c.after for d, c in zip(differ, fields, strict=True)):
+        raise Refused("this change cannot be shown to the user, so it cannot be made")
     return Proof(
         question=question,
         target=f"{before.title} ({video.privacy or 'unknown'}, {video.views:,} views)",
         url=video.url,
-        changes=tuple(c for c in fields if c.before != c.after),
-        reason=" ".join(reason.split())[:REASON_MOST],
+        changes=tuple(c for d, c in zip(differ, fields, strict=True) if d),
+        reason=reason.strip()[:REASON_MOST],
     )
 
 
@@ -116,6 +134,19 @@ class Editor:
         self._may_write()
         if description is not None and swaps:
             raise Refused("either a new description or places to replace in the old one, not both")
+        with self._turn(check):
+            return self._edit(video_id, reason, check, title, description, swaps, tags)
+
+    def _edit(
+        self,
+        video_id: str,
+        reason: str,
+        check: Callable[[], None],
+        title: str | None,
+        description: str | None,
+        swaps: tuple[Swap, ...],
+        tags: tuple[str, ...] | None,
+    ) -> Done:
         video = self.youtube.video(video_id)
         old = video.text
         new = replace(
@@ -129,17 +160,43 @@ class Editor:
     def undo(self, change_id: str | None, reason: str, check: Callable[[], None]) -> Done:
         """Puts the words back that a change replaced. It is a change itself, and asked about like any other."""
         self._may_write()
-        cutting = self._find(change_id)
-        video = self.youtube.video(cutting.video_id)
-        new = video.text.with_words_of(VideoText.from_snippet(cutting.before))
-        return self._change("undo", video, new, f"Take back the change of {cutting.at[:10]}?", reason, check)
+        with self._turn(check):
+            cutting = self._find(change_id)
+            video = self.youtube.video(cutting.video_id)
+            new = video.text.with_words_of(VideoText.from_snippet(cutting.before))
+            return self._change("undo", video, new, f"Take back the change of {cutting.at[:10]}?", reason, check)
+
+    @contextmanager
+    def _turn(self, check: Callable[[], None]) -> Iterator[None]:
+        """One change at a time, from the first look to the last, for all sessions of this user. Otherwise many calls at
+        once would all pass the checks before any of them has left a trace in the log."""
+        turn = FileLock(self.ledger.path.with_suffix(".turn"), thread_local=False)
+        end = time.monotonic() + WAIT_FOR_A_TURN
+        while True:
+            check()
+            try:
+                turn.acquire(timeout=0.2)
+                break
+            except Timeout:
+                if time.monotonic() > end:
+                    raise Refused("another question has been open for a long time; nothing was changed") from None
+        try:
+            yield
+        finally:
+            turn.release()
+
+    def changes(self, many: int) -> list[Cutting]:
+        """The changes that were made, newest first."""
+        made = [str(e.fields["change"]) for e in self.ledger if e.event in WRITTEN]
+        return [c for change_id in reversed(made) if (c := self.archive.get(change_id))][:many]
 
     def _may_write(self) -> None:
         if not self.youtube.can_write:
             raise Refused(_READ_ONLY)
 
     def _find(self, change_id: str | None) -> Cutting:
-        cutting = self.archive.get(change_id) if change_id else next(iter(self.archive.newest(1)), None)
+        made = self.changes(MANY)
+        cutting = next((c for c in made if change_id in (None, c.id)), None)
         if cutting is None:
             raise Refused(f"there is no change {change_id}" if change_id else "nothing has been changed yet")
         return cutting
@@ -150,10 +207,10 @@ class Editor:
         if new.words == video.text.words:
             raise Refused("nothing would change: the video already says that")
         new = new.with_a_spoken_language()
-        proof = make_proof(video, new, question, reason)
         if problems := new.problems():
             raise Refused("YouTube would not take this: " + "; ".join(problems))
-        if (done := self.ledger.count_today("written")) >= self._most:
+        proof = make_proof(video, new, question, reason)
+        if (done := sum(self.ledger.count_today(event) for event in WRITTEN)) >= self._most:
             raise Refused(f"{done} changes were made today, and the user allows {self._most} a day")
 
         wish = _wish(video, new)
@@ -186,9 +243,9 @@ class Editor:
             self.ledger.append("not written", **about, change=cutting.id, why="changed meanwhile")
             raise Refused(str(error)) from error
         except YouTubeError as error:
-            self.ledger.append("not written", **about, change=cutting.id, why=str(error))
-            raise
-        self.ledger.append("written", **about, change=cutting.id)
+            self._after_an_error(video, new, cutting, about, error)
+        else:
+            self.ledger.append("written", **about, change=cutting.id)
 
         now = self._read_back(video.id, new)
         if now.text != new:
@@ -198,6 +255,24 @@ class Editor:
                 "show them the video as it is now, and offer to undo it"
             )
         return Done(cutting.id, now)
+
+    def _after_an_error(
+        self, video: Video, new: VideoText, cutting: Cutting, about: dict[str, str], error: YouTubeError
+    ) -> None:
+        """An answer that got lost does not mean that nothing was written. So look, before anything is said."""
+        try:
+            now = self.youtube.video(video.id).text
+        except YouTubeError:
+            now = None
+        if now == video.text:
+            self.ledger.append("not written", **about, change=cutting.id, why=str(error))
+            raise error
+        self.ledger.append("written" if now == new else "perhaps written", **about, change=cutting.id, why=str(error))
+        if now != new:
+            raise Refused(
+                f"it is not clear whether YouTube took change {cutting.id} ({error}). Read the video again, "
+                "tell the user, and offer to undo it"
+            ) from error
 
     def _read_back(self, video_id: str, expected: VideoText) -> Video:
         """YouTube can take a moment to show what it has just accepted."""

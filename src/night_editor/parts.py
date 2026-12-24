@@ -43,30 +43,34 @@ class Chips(tk.Canvas):
         self._tags += [(t, "new") for t in after if t not in before]
 
     def draw(self, width: int) -> None:
+        """Never past the right edge: a tag that is wider than the line is broken into as many as it needs."""
         self.delete("all")
         look, font = self._look, self._font
         colours = {"new": look.new_word, "gone": look.gone_word, "same": look.chip}
-        pad, gap, high = 11, 7, font.metrics("linespace") + 9
-        x = y = 0
+        pad, gap, line = 11, 7, font.metrics("linespace")
+        most = max(60, width - 2 * pad)
+        x = y = row = 0
         for tag, kind in self._tags:
-            sign = {"new": "+ ", "gone": "\u2212 "}.get(kind, "")
-            text = sign + reveal(tag)
-            w = font.measure(text) + 2 * pad
+            text = {"new": "+ ", "gone": "\u2212 "}.get(kind, "") + reveal(tag)
+            piece = self.create_text(0, 0, text=text, font=font, fill=look.ink, anchor="nw", width=most)
+            left, top, right, bottom = self.bbox(piece)
+            w, h = right - left + 2 * pad, bottom - top + 9
             if x and x + w > width:
-                x, y = 0, y + high + gap
-            middle = y + high / 2
-            self._frame(x, y, x + w, y + high, colours[kind])
-            self.create_text(x + pad, middle, text=text, font=font, fill=look.ink, anchor="w")
+                x, y, row = 0, y + row + gap, 0
+            self.tag_lower(self._frame(x, y, x + w, y + h, colours[kind]), piece)
+            self.coords(piece, x + pad, y + 4)
             if kind == "gone":
-                self.create_line(x + pad + font.measure(sign), middle, x + w - pad, middle, fill=look.ink)
-            x += w + gap
-        self.configure(height=y + high + 1)
+                for n in range(round((bottom - top) / line)):
+                    middle = y + 4 + int((n + 0.55) * line)
+                    self.create_line(x + pad, middle, x + w - pad, middle, fill=look.ink)
+            x, row = x + w + gap, max(row, h)
+        self.configure(height=y + row + 1)
 
-    def _frame(self, x: int, y: int, a: int, b: int, fill: str) -> None:
+    def _frame(self, x: int, y: int, a: int, b: int, fill: str) -> int:
         r = _CORNER
         top, right = (x + r, y, a - r, y, a, y), (a, y + r, a, b - r, a, b)
         bottom, left = (a - r, b, x + r, b, x, b), (x, b - r, x, y + r, x, y)
-        self.create_polygon((*top, *right, *bottom, *left), smooth=True, fill=fill, outline="")
+        return self.create_polygon((*top, *right, *bottom, *left), smooth=True, fill=fill, outline="")
 
 
 class Button(tk.Frame):

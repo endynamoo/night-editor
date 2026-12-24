@@ -5,64 +5,99 @@ from __future__ import annotations
 import difflib
 import re
 import unicodedata
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Final, Literal
 
-_ZWJ = "\u200d"
-# With a scheme, or a bare name: a site may make a link of `example.com/x` too. Better one warning too many: "a.txt" is
-# one as well, a number like 0.4.0 is not.
-_LINK = re.compile(
-    r"""(?:[a-z][a-z0-9+.-]*://[^\s<>"']+|(?<![\w@.-])(?:[\w-]+\.)+[^\W\d_][\w-]+(?::\d+)?(?:[/?\#][^\s<>"']*)?)""",
-    re.IGNORECASE,
-)
-_HOST = re.compile(r"^(?:[a-z][a-z0-9+.-]*://)?(?:[^/?#@]*@)?([^/?#:]+)", re.IGNORECASE)
-_AFTER_A_LINK = ".,;:!?)]}\u2026"
-_WORD = re.compile(r"\s+|\w+|[^\w\s]")
-_ALIKE = 0.35  # less than this in common, and two lines are not two states of one
+# --- Characters nobody can see --------------------------------------------------------------------------------------
 
-# Control, format, private, unassigned, and the two separators no editor shows.
-_UNSEEN = {"Cc", "Cf", "Co", "Cn", "Cs", "Zl", "Zp"}
+_ZWJ: Final = "\u200d"
+_EMOJI_LOOK: Final = "\ufe0f"
+_KEYCAP: Final = "\u20e3"
+_BRACKET: Final = "\u27e8"  # what we write them out with, so a real one is written out too
+
+# Control, format, private, unassigned, and the two separators no editor shows ...
+_UNSEEN: Final = {"Cc", "Cf", "Co", "Cn", "Cs", "Zl", "Zp"}
+# ... and those that count as marks or letters and are drawn as nothing: fillers, blanks, and the variation selectors,
+# in which whole sentences can be hidden.
+_BLANK: Final = {0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x180B, 0x180C, 0x180D, 0x180F, 0x2800, 0x3164, 0xFFA0}
+_BLANK_RANGES: Final = (range(0xFE00, 0xFE10), range(0xE0100, 0xE01F0))
+_SPACES: Final = re.compile(r" {4,}")
 
 
-def _joins_an_emoji(text: str, i: int) -> bool:
-    """Whether the character at `i` is a joiner between two faces."""
-    if text[i] != _ZWJ or not 0 < i < len(text) - 1:
+def _is_symbol(char: str) -> bool:
+    return unicodedata.category(char) in {"So", "Sm"}
+
+
+def _belongs_to_an_emoji(text: str, i: int) -> bool:
+    """A joiner between two faces, or the mark that makes a symbol an emoji: what a keyboard puts in by itself."""
+    before, after = text[i - 1 : i], text[i + 1 : i + 2]
+    if text[i] == _EMOJI_LOOK:
+        return bool(before) and (_is_symbol(before) or (before in "0123456789#*" and after == _KEYCAP))
+    if text[i] == _ZWJ and before and after:
+        return (_is_symbol(before) or before == _EMOJI_LOOK or unicodedata.category(before) == "Sk") and _is_symbol(
+            after
+        )
+    return False
+
+
+def _is_hidden(text: str, i: int) -> bool:
+    char, code = text[i], ord(text[i])
+    if char in "\n\t \u3000":  # the last one is the space of Japanese and Chinese, as wide as a letter
         return False
-    return all(unicodedata.category(c) in {"So", "Sk"} or c == "\ufe0f" for c in (text[i - 1], text[i + 1]))
-
-
-def reveal(text: str) -> str:
-    """The text with every character nobody can see written out, as ``⟨U+202E⟩``.
-
-    Hidden characters can turn the reading direction round, or carry words that only a machine reads. A
-    joiner inside an emoji is the one that is left alone: it is what makes a family out of three faces.
-    """
-    out: list[str] = []
-    for i, char in enumerate(text):
-        unseen = unicodedata.category(char) in _UNSEEN or (char.isspace() and char != " ")
-        shown = not unseen or char in "\n\t" or _joins_an_emoji(text, i)
-        out.append(char if shown else f"\u27e8U+{ord(char):04X}\u27e9")
-    return "".join(out)
+    unseen = unicodedata.category(char) in _UNSEEN or char.isspace() or code in _BLANK
+    return (unseen or any(code in r for r in _BLANK_RANGES)) and not _belongs_to_an_emoji(text, i)
 
 
 def hidden_characters(text: str) -> int:
-    """How many characters `reveal` has to write out."""
-    return reveal(text).count("\u27e8U+") - text.count("\u27e8U+")
+    return sum(_is_hidden(text, i) for i in range(len(text)))
+
+
+def reveal(text: str) -> str:
+    """The text with everything nobody can see written out, as ``⟨U+202E⟩`` or ``⟨40 spaces⟩``.
+
+    Hidden characters can turn the reading direction round, or carry words that only a machine reads. Two texts that
+    differ never look the same: that is why the bracket itself is written out as well.
+    """
+    shown = "".join(
+        f"\u27e8U+{ord(c):04X}\u27e9" if c == _BRACKET or _is_hidden(text, i) else c for i, c in enumerate(text)
+    )
+    return _SPACES.sub(lambda m: f"\u27e8{len(m.group())} spaces\u27e9", shown)
+
+
+# --- Links ----------------------------------------------------------------------------------------------------------
+
+_DOT: Final = r"[.\u3002\uff0e\uff61]"  # the dots of East Asia count as one in a web address
+_LINK: Final = re.compile(
+    rf"""(?:[a-z][a-z0-9+.-]*://[^\s<>"']+               # with a scheme
+    |[\w.+-]+@(?:[\w-]+{_DOT})+[^\W\d_][\w-]+            # an e-mail address
+    |(?<![\w@.])@[\w.\-]{{3,}}                           # a channel's @name
+    |(?<![\w@-])(?:\d{{1,3}}\.){{3}}\d{{1,3}}(?::\d+)?(?:[/?\#][^\s<>"']*)?   # numbers only
+    |(?<![\w@-])(?:[\w-]+{_DOT})+[^\W\d_][\w-]+(?::\d+)?(?:[/?\#][^\s<>"']*)?   # a bare name, with or without a path
+    )""",
+    re.IGNORECASE | re.VERBOSE,
+)
+_AFTER_A_LINK: Final = ".,;:!?)]}\u2026\u3002"
+_HOST: Final = re.compile(r"^(?:[a-z][a-z0-9+.-]*://)?(?:[^/?#@]*@)?([^/?#:]*)", re.IGNORECASE)
 
 
 def links(text: str) -> tuple[str, ...]:
-    """The links in a text, each once, in their order."""
+    """What a site may make a link of, each once, in their order. Rather one too many: "a.txt" is one as well."""
     found = (m.group(0).rstrip(_AFTER_A_LINK) for m in _LINK.finditer(text))
     return tuple(dict.fromkeys(found))
 
 
 def is_odd(link: str) -> bool:
-    """Whether a link's name can be taken for another: letters that are not plain Latin, their coded form, or a name in
-    front of an @, where the real one comes only after it."""
+    """Whether a link's name can be taken for another: letters that are not plain Latin, their coded form, only numbers,
+    or a name in front of an @, where the real one comes only after it."""
     host = _HOST.match(link)
     name = host.group(1).lower() if host else link
-    authority = link.split("://", 1)[-1].split("/", 1)[0]
-    return not name.isascii() or "xn--" in name or "@" in authority
+    authority = re.split(r"[/?#]", link.split("://", 1)[-1], maxsplit=1)[0]
+    numbers = re.fullmatch(r"[\d.]+", name) is not None
+    return not name.isascii() or "xn--" in name or numbers or ("://" in link and "@" in authority)
+
+
+# --- Side by side ---------------------------------------------------------------------------------------------------
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,24 +109,6 @@ class Row:
     after: str | None
 
 
-def side_by_side(before: str, after: str) -> tuple[Row, ...]:
-    """Both texts, line by line, with equal lines beside each other."""
-    old, new = before.split("\n"), after.split("\n")
-    rows: list[Row] = []
-    for tag, a0, a1, b0, b1 in difflib.SequenceMatcher(a=old, b=new, autojunk=False).get_opcodes():
-        if tag == "equal":
-            rows += [Row("same", line, line) for line in old[a0:a1]]
-            continue
-        left, right = old[a0:a1], new[b0:b1]
-        for i in range(max(len(left), len(right))):
-            x = left[i] if i < len(left) else None
-            y = right[i] if i < len(right) else None
-            rows.append(
-                Row("changed" if x is not None and y is not None else "removed" if y is None else "added", x, y)
-            )
-    return tuple(rows)
-
-
 @dataclass(frozen=True, slots=True)
 class Span:
     """A piece of a line, and whether it is one that changed."""
@@ -100,27 +117,65 @@ class Span:
     changed: bool
 
 
-def by_words(before: str, after: str) -> tuple[tuple[Span, ...], tuple[Span, ...]]:
-    """Two states of one line, with only the words marked that are not in both."""
-    old, new = _WORD.findall(before), _WORD.findall(after)
-    match = difflib.SequenceMatcher(a=old, b=new, autojunk=False)
-    if match.ratio() < _ALIKE:
-        return (Span(before, True),), (Span(after, True),)
-    left: list[Span] = []
-    right: list[Span] = []
-    for tag, a0, a1, b0, b1 in match.get_opcodes():
-        if a0 < a1:
-            left.append(Span("".join(old[a0:a1]), tag != "equal"))
-        if b0 < b1:
-            right.append(Span("".join(new[b0:b1]), tag != "equal"))
-    return tuple(left), tuple(right)
-
-
 @dataclass(frozen=True, slots=True)
 class Fold:
     """Lines that are the same on both sides and are not shown at first."""
 
     rows: tuple[Row, ...]
+
+
+_WORD: Final = re.compile(r"\s+|\w+|[^\w\s]")
+_ALIKE: Final = 0.35  # less than this in common, and two lines are not two states of one
+_WORTH_COMPARING: Final = 40_000  # so many pairs; beyond, all of it counts as changed instead of taking minutes
+
+_Step = tuple[bool, int, int, int, int]  # equal or not, and from where to where on both sides
+
+
+def _steps(old: Sequence[str], new: Sequence[str]) -> list[_Step]:
+    """What is equal and what is not. First what both begin and end with: the rest is mostly short then."""
+    most = min(len(old), len(new))
+    head = next((i for i in range(most) if old[i] != new[i]), most)
+    tail = next((i for i in range(most - head) if old[-1 - i] != new[-1 - i]), most - head)
+    a, b = old[head : len(old) - tail], new[head : len(new) - tail]
+    steps: list[_Step] = [(True, 0, head, 0, head)]
+    if len(a) * len(b) <= _WORTH_COMPARING:
+        for tag, a0, a1, b0, b1 in difflib.SequenceMatcher(a=a, b=b, autojunk=False).get_opcodes():
+            steps.append((tag == "equal", head + a0, head + a1, head + b0, head + b1))
+    else:
+        steps.append((False, head, head + len(a), head, head + len(b)))
+    steps.append((True, len(old) - tail, len(old), len(new) - tail, len(new)))
+    return [s for s in steps if s[1] < s[2] or s[3] < s[4]]
+
+
+def side_by_side(before: str, after: str) -> tuple[Row, ...]:
+    """Both texts, line by line, with equal lines beside each other."""
+    old, new = before.split("\n"), after.split("\n")
+    rows: list[Row] = []
+    for equal, a0, a1, b0, b1 in _steps(old, new):
+        if equal:
+            rows += [Row("same", line, line) for line in old[a0:a1]]
+            continue
+        left, right = old[a0:a1], new[b0:b1]
+        for i in range(max(len(left), len(right))):
+            x = left[i] if i < len(left) else None
+            y = right[i] if i < len(right) else None
+            both = x is not None and y is not None
+            rows.append(
+                Row("changed" if both and x != y else "same" if both else "removed" if y is None else "added", x, y)
+            )
+    return tuple(rows)
+
+
+def by_words(before: str, after: str) -> tuple[tuple[Span, ...], tuple[Span, ...]]:
+    """Two states of one line, with only the words marked that are not in both."""
+    old, new = _WORD.findall(before), _WORD.findall(after)
+    steps = _steps(old, new)
+    alike = sum(len("".join(old[a0:a1])) for equal, a0, a1, _, _ in steps if equal)
+    if 2 * alike < _ALIKE * (len(before) + len(after)):
+        return (Span(before, True),), (Span(after, True),)
+    left = tuple(Span("".join(old[a0:a1]), not equal) for equal, a0, a1, _, _ in steps if a0 < a1)
+    right = tuple(Span("".join(new[b0:b1]), not equal) for equal, _, _, b0, b1 in steps if b0 < b1)
+    return left, right
 
 
 def folded(rows: tuple[Row, ...], around: int = 2, least: int = 4) -> tuple[Row | Fold, ...]:

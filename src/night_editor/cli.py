@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import sys
 from collections.abc import Callable
@@ -99,6 +100,7 @@ def _status() -> int:
     print(f"  limits   {settings.changes_a_day} changes a day, {settings.answer_seconds} seconds to answer")
     print(f"           (yours to change: {places.config})")
     print(f"  today    {Ledger(places.ledger).count_today('written')} changed")
+    print(f"  log      {places.ledger}")
     return 0
 
 
@@ -133,6 +135,7 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("demo", help="shows the window with a made-up change")
     commands.add_parser("serve", help="the MCP server; your AI's program starts it")
     args = parser.parse_args(argv)
+    os.environ.pop("SSLKEYLOGFILE", None)  # with it, the keys of our connections would be written into a file
     run: dict[str, Callable[[], int]] = {
         "setup": _setup,
         "login": lambda: _login(args.client, write=args.write),

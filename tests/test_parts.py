@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
@@ -38,9 +39,54 @@ def test_what_nobody_can_see_is_written_out(text: str, shown: str | None) -> Non
     assert reveal(text) == (text if shown is None else shown)
 
 
+SMUGGLED = "".join(chr(0xE0100 + b) for b in b"the ai reads this, the human does not")
+
+
+@pytest.mark.parametrize(
+    "char", ["\ufe00", "\ufe0f", "\U000e0101", "\u034f", "\u115f", "\u1160", "\u3164", "\uffa0", "\u2800"]
+)
+def test_marks_and_letters_that_are_drawn_as_nothing_count_as_hidden(char: str) -> None:
+    assert hidden_characters(f"a{char}b") == 1
+    assert f"U+{ord(char):04X}" in reveal(f"a{char}b")
+
+
+def test_a_sentence_hidden_behind_a_letter_or_an_emoji() -> None:
+    assert hidden_characters("a" + SMUGGLED) == len(SMUGGLED)
+    assert hidden_characters("\U0001f3ae\ufe0f" + SMUGGLED) == len(SMUGGLED)
+
+
+def test_what_a_keyboard_puts_into_emoji_is_not_hidden() -> None:
+    assert (
+        hidden_characters(
+            "\u2764\ufe0f 1\ufe0f\u20e3 \u2122\ufe0f \U0001f3f3\ufe0f\u200d\U0001f308 \u65e5\u672c\u3000\u8a9e"
+        )
+        == 0
+    )
+
+
+def test_a_long_gap_is_counted() -> None:
+    assert reveal("no talking" + " " * 300 + "free coins") == "no talking\u27e8300 spaces\u27e9free coins"
+
+
+sly = st.text(st.sampled_from("ab \u27e8\u27e9U+20B\u200b\ufe0f\u2764\u200d4spaces"), max_size=30)
+
+
+@given(sly, sly)
+def test_two_texts_that_differ_never_look_the_same(one: str, other: str) -> None:
+    assert (reveal(one) == reveal(other)) == (one == other)
+
+
 @given(st.text())
-def test_two_texts_that_differ_never_look_the_same_by_hidden_characters(text: str) -> None:
-    assert hidden_characters(text) == 0 or reveal(text) != text
+def test_hidden_characters_are_all_written_out(text: str) -> None:
+    assert hidden_characters(reveal(text)) == 0
+
+
+@pytest.mark.parametrize("line", ["a" * 4000, "a b " * 1250, "ab" * 2500, "\n" * 5000, "x\n" * 2500])
+def test_a_text_made_to_be_slow_is_not(line: str) -> None:
+    began = time.monotonic()
+    side_by_side(line, line[1:-1] + "y")
+    by_words(line.replace("\n", " "), line[3:-3].replace("\n", " ") + " y z")
+    assert time.monotonic() - began < 3
 
 
 @pytest.mark.parametrize(
@@ -54,6 +100,8 @@ def test_two_texts_that_differ_never_look_the_same_by_hidden_characters(text: st
         ("discord://join/abc and evil.com:8080/x", ("discord://join/abc", "evil.com:8080/x")),
         ("version 0.4.0, at 3.5 m. The end.Next", ("end.Next",)),
         ("0:25 The doors close...", ()),
+        ("write to me@evil.com or @evil_channel", ("me@evil.com", "@evil_channel")),
+        (".evil.com, evil\u3002com and 203.0.113.7:80/x", ("evil.com", "evil\u3002com", "203.0.113.7:80/x")),
     ],
 )
 def test_links(text: str, found: tuple[str, ...]) -> None:
@@ -69,6 +117,11 @@ def test_links(text: str, found: tuple[str, ...]) -> None:
         ("https://xn--xample-2of.com", True),
         ("https://youtube.com@evil.example/x", True),
         ("https://evil.example/@name", False),
+        ("https://evil.example?a=@b", False),
+        ("evil\u3002com", True),
+        ("203.0.113.7/x", True),
+        ("me@example.com", False),
+        ("@channel", False),
     ],
 )
 def test_links_that_can_be_taken_for_others(link: str, odd: bool) -> None:
@@ -105,18 +158,33 @@ def test_nothing_that_changes_is_ever_folded_away(before: str, after: str) -> No
     assert tuple(r for f in out for r in (f.rows if isinstance(f, Fold) else (f,))) == rows
 
 
-def test_the_proof_warns_of_what_is_easy_to_overlook() -> None:
-    proof = Proof(
-        "?",
-        "t",
-        "u",
-        (Change("Description", "https://mine.example", "https://evil.example a\u200bb"), Change("Tags", "a", "")),
-    )
-    said = "\n".join(proof.warnings)
-    assert "New link in the description: https://evil.example" in said
-    assert "Link gone from the description: https://mine.example" in said
-    assert "1 character in the new description that nobody can see" in said
-    assert "The tags would be empty" in said
+def test_the_proof_says_what_can_deceive_and_what_is_easy_to_overlook() -> None:
+    before, after = "https://mine.example", "https://evil.example a\u200bb xn--evl-epa.example"
+    proof = Proof("?", "t", "u", (Change("Description", before, after), Change("Tags", "a", "")))
+    alarms, notes = "\n".join(proof.alarms), "\n".join(proof.notes)
+    assert "1 character in the new description that nobody can see" in alarms
+    assert "The tags would be empty" in alarms
+    assert "whose name can deceive: xn--evl-epa.example" in alarms
+    assert "New link in the description: https://evil.example" in notes
+    assert "Link gone from the description: https://mine.example" in notes
+
+
+def test_harmless_links_do_not_push_an_alarm_away() -> None:
+    many = " ".join(f"file{i}.txt" for i in range(50)) + " https://xn--evl-epa.example"
+    proof = Proof("?", "t", "u", (Change("Description", "", many),))
+    assert len(proof.alarms) == 1
+    assert "xn--evl-epa.example" in proof.alarms[0]
+
+
+def test_a_long_link_is_cut_behind_its_name() -> None:
+    proof = Proof("?", "t", "u", (Change("Description", "", "https://evil.example/" + "a" * 600),))
+    assert len(proof.notes[0]) < 200
+    assert "https://evil.example/aaa" in proof.notes[0]
+    assert "(621 characters)" in proof.notes[0]
+
+
+def test_tags_in_another_order_are_said() -> None:
+    assert Proof("?", "t", "u", (Change("Tags", "a\nb", "b\na"),)).alarms == ("The same tags in another order",)
 
 
 def test_a_proof_survives_the_way_to_the_window() -> None:
@@ -175,7 +243,6 @@ def test_the_archive_gives_back_what_it_got(tmp_path: Path) -> None:
     archive = Archive(tmp_path)
     first = archive.keep("v1", {"title": "ä"}, {"title": "b"})
     assert archive.get(first.id) == first
-    assert archive.newest(5) == [first]
 
 
 @pytest.mark.parametrize("name", ["", "..", "../l", "20261224-120000-abcde/", "C:\\x", "20261224-120000-ABCDEF"])

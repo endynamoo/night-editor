@@ -53,7 +53,3 @@ class Archive:
             return None
         path = self.folder / f"{cutting_id}.json"
         return Cutting(**json.loads(path.read_text(encoding="utf-8"))) if path.exists() else None
-
-    def newest(self, many: int) -> list[Cutting]:
-        names = sorted((p.stem for p in self.folder.glob("*.json") if _ID.fullmatch(p.stem)), reverse=True)[:many]
-        return [c for name in names if (c := self.get(name))]

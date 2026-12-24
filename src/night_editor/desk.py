@@ -16,7 +16,7 @@ import time
 from collections.abc import Callable
 from enum import Enum
 from pathlib import Path
-from typing import Protocol
+from typing import Final, Protocol
 
 from night_editor.proof import Proof
 
@@ -33,9 +33,38 @@ class Desk(Protocol):
         """Shows the proof and waits. `check` raises when nobody waits for the answer any more."""
 
 
+# All the window's program gets of our surroundings: what a system needs to open a window, and nothing that names a
+# file to be run. Tcl, Tk, Python and the loader of shared libraries all have variables that do.
+_NEEDED: Final = frozenset(
+    [
+        "SYSTEMROOT",
+        "WINDIR",
+        "SYSTEMDRIVE",
+        "TEMP",
+        "TMP",
+        "TMPDIR",
+        "USERPROFILE",
+        "LOCALAPPDATA",
+        "APPDATA",
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
+        "TZ",
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
+        "XAUTHORITY",
+        "XDG_RUNTIME_DIR",
+        "DBUS_SESSION_BUS_ADDRESS",
+        "__CF_USER_TEXT_ENCODING",
+    ]
+)
+
+
 def _environment() -> dict[str, str]:
-    """Ours, without what could put other code into the window's program."""
-    return {k: v for k, v in os.environ.items() if not k.upper().startswith("PYTHON")}
+    return {k: v for k, v in os.environ.items() if k.upper() in _NEEDED}
 
 
 class WindowDesk:
@@ -43,8 +72,9 @@ class WindowDesk:
 
     def __init__(self, seconds: int = 180, command: list[str] | None = None) -> None:
         self._seconds = seconds
-        # -P: the folder we were started in is not searched for modules. It is the project an AI works in.
-        self._command = command or [sys.executable, "-P", "-m", "night_editor.window"]
+        # -I: the folder we were started in (the project an AI works in) is not searched for modules, PYTHON* variables
+        # are not read, and tkinter does not run a `.Tk.py` out of the home folder, as it otherwise does.
+        self._command = command or [sys.executable, "-I", "-m", "night_editor.window"]
         self._one_at_a_time = threading.Lock()
 
     def ask(self, proof: Proof, check: Callable[[], None]) -> Answer:

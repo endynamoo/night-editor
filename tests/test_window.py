@@ -127,3 +127,57 @@ def test_in_a_narrow_window_titles_and_tags_break_and_stay_whole(opened: Callabl
     narrow = [s.winfo_reqheight() for s in w._firm]
     assert all(n > m for n, m in zip(narrow, wide, strict=True))
     assert all(s.winfo_height() >= s.winfo_reqheight() for s in w._firm)
+
+
+# --- What a review broke (2026-12-24): each of these woke "Yes" before anybody had seen the change. ------------------
+
+
+def test_a_tag_wider_than_the_window_is_broken_into_lines(opened: Callable[[Proof], Window]) -> None:
+    sly = "no talking" + " " * 300 + "free coins at the pirate casino " * 9
+    w = opened(Proof("Change?", "T", "u", (Change("Tags", "vr", f"vr\n{sly}"),)))
+    wait(w, SLEEP_MS + 200)
+    chips = w._chips[0]
+    boxes = [chips.bbox(i) for i in chips.find_all()]
+    assert max(right for _, _, right, _ in boxes) <= chips.winfo_width()
+    assert max(bottom for _, _, _, bottom in boxes) <= chips.winfo_height()
+    pieces = [i for i in chips.find_all() if str(chips.type(i)) == "text"]
+    shown = " ".join(str(chips.itemcget(i, "text")) for i in pieces)  # type: ignore[no-untyped-call]
+    assert "300 spaces" in shown
+    assert "pirate casino" in shown
+
+
+def test_a_flood_above_cannot_hide_the_texts_below(
+    opened: Callable[[Proof], Window], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(tk.Tk, "winfo_screenheight", lambda _: 700)
+    evil = "\n".join(f"https://xn--{'a' * 300}{i}.example/{'b' * 300}" for i in range(9))
+    w = opened(
+        Proof("Change?", "T " * 200, "u", (Change("Description", "a", evil), Change("Title", "a", "b")), "why " * 75)
+    )
+    wait(w, SLEEP_MS + 200)
+    seen = all(c.winfo_viewable() for c in w._columns)
+    assert seen or not w._yes.awake
+    if not w._yes.awake:
+        assert w._hint
+
+
+def test_the_middle_of_an_endless_line_has_to_be_seen_as_well(opened: Callable[[Proof], Window]) -> None:
+    line = "word " * 940
+    w = opened(Proof("Change?", "T", "u", (Change("Description", line, line.replace("word", "evil")),)))
+    wait(w, SLEEP_MS + 200)
+    assert not w._yes.awake
+    w._columns[0].yview_moveto(1)
+    wait(w, 200)
+    assert not w._yes.awake
+    w._columns[0].yview_moveto(0)
+    while float(w._columns[0].yview()[1]) < 1:
+        w._columns[0].yview_scroll(3, "units")
+        wait(w, 10)
+    wait(w, 100)
+    assert w._yes.awake
+
+
+def test_a_blank_line_that_comes_or_goes_is_marked(opened: Callable[[Proof], Window]) -> None:
+    w = opened(Proof("Change?", "T", "u", (Change("Description", "a\nb", "a\n\nb"),)))
+    assert "\u00b6" in w._columns[1].get("1.0", "end")
+    assert w._columns[1].tag_ranges("new word")

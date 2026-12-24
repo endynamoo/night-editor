@@ -25,7 +25,8 @@ SLEEP_MS: Final = 1200
 LINES_LEAST: Final = 5
 LINES_MOST: Final = 24
 CHANGED: Final = ("gone line", "gone word", "new line", "new word")
-WARNINGS_MOST: Final = 5
+NOTES_MOST: Final = 4
+STEP: Final = 20  # so many characters apart, a changed text is looked for on the screen
 SIDES: Final = (("Before", "gone"), ("After", "new"))
 EDGE: Final = 28
 INSET: Final = 14
@@ -139,7 +140,9 @@ class Window:
         self._label(words, "The reason your AI gives", fonts.small, look.soft).pack(fill="x")
 
     def _warnings(self, root: tk.Tk, proof: Proof) -> None:
-        if not (said := proof.warnings):
+        """What can deceive is always there, whole. Of the rest as much as leaves room for the texts."""
+        alarms, notes = proof.alarms, proof.notes
+        if not alarms and not notes:
             return
         look = self.look
         box = tk.Frame(root, bg=look.alert_sheet)
@@ -147,9 +150,11 @@ class Window:
         tk.Frame(box, bg=look.alert, width=3).pack(side="left", fill="y")
         lines = tk.Frame(box, bg=look.alert_sheet)
         lines.pack(side="left", fill="x", expand=True, padx=10, pady=7)
-        more = [f"and {len(said) - WARNINGS_MOST} more"] if len(said) > WARNINGS_MOST else []
-        for text in [*said[:WARNINGS_MOST], *more]:
-            self._wrapped(lines, reveal(text), self.fonts.bold, look.alert, look.alert_sheet).pack(fill="x")
+        more = [f"and {len(notes) - NOTES_MOST} more links, marked below"] if len(notes) > NOTES_MOST else []
+        for i, text in enumerate([*alarms, *notes[:NOTES_MOST], *more]):
+            said = f"\u25b2 {text}" if i < len(alarms) else reveal(text)
+            self._wrapped(lines, said, self.fonts.bold, look.alert, look.alert_sheet).pack(fill="x")
+        self._firm.append(box)
 
     # --- The changes -------------------------------------------------------------------------------------------------
 
@@ -222,7 +227,8 @@ class Window:
                 elif part.before is not None and part.after is not None:
                     self._write(text, by_words(part.before, part.after)[i], side)
                 else:
-                    self._write(text, (Span((part.before if i == 0 else part.after) or "", True),), side)
+                    line = part.before if i == 0 else part.after
+                    self._write(text, () if line is None else (Span(line or "\u00b6", True),), side)
             text.tag_bind("fold", "<Button-1>", unfold)
             for event, cursor in (("<Enter>", "hand2"), ("<Leave>", "arrow")):
                 text.tag_bind("fold", event, lambda _, t=text, c=cursor: t.configure(cursor=c))  # type: ignore[misc]
@@ -267,7 +273,11 @@ class Window:
             for tag in CHANGED:
                 places = [str(p) for p in text.tag_ranges(tag)]
                 for start, end in zip(places[::2], places[1::2], strict=True):
-                    places_of |= {(i, start), (i, text.index(f"{end} -1c"))}
+                    many = text.count(start, end, "chars")
+                    length = int(many[0] if isinstance(many, tuple) else many or 0)
+                    # A line can be longer than the window is high: every piece of it has to have been there.
+                    places_of |= {(i, text.index(f"{start} +{n}c")) for n in range(0, length, STEP)}
+                    places_of.add((i, text.index(f"{end} -1c")))
         self._unseen = places_of
         self._look_around()
 
@@ -288,16 +298,25 @@ class Window:
     def _look_around(self) -> None:
         if self._unseen is None or not self.root.winfo_viewable():
             return
-        self._unseen = {(i, at) for i, at in self._unseen if self._columns[i].dlineinfo(at) is None}
         foot = self._foot_line.winfo_rooty()
-        whole = all(
-            s.winfo_height() >= s.winfo_reqheight() and s.winfo_rooty() + s.winfo_height() <= foot for s in self._firm
-        )
+        self._unseen = {(i, at) for i, at in self._unseen if not self._is_on_screen(self._columns[i], at, foot)}
+        whole = all(_is_whole(s, foot) for s in self._firm)
+        room = whole and all(c.winfo_viewable() for c in self._columns)
         self._seen_all = self._seen_all or (whole and not self._unseen)
         self._hint = (
-            "" if self._seen_all else "Scroll to see every change first" if whole else "Make the window larger first"
+            "" if self._seen_all else "Scroll to see every change first" if room else "Make the window larger first"
         )
         self._yes.awake = self._slept and self._seen_all
+
+    @staticmethod
+    def _is_on_screen(text: tk.Text, at: str, foot: int) -> bool:
+        """Whether the line at `at` stands there whole. A text that is not on the screen answers with its old size,
+        so that is asked first."""
+        line = text.dlineinfo(at) if text.winfo_viewable() else None
+        if line is None:
+            return False
+        top, height = line[1], line[3]
+        return top >= 0 and top + height <= text.winfo_height() and text.winfo_rooty() + top + height <= foot
 
     # --- The answer --------------------------------------------------------------------------------------------------
 
@@ -385,12 +404,17 @@ class Window:
 
 def _open() -> tk.Tk:
     """A window. On a busy Windows the first try can fail to find tkinter's own files; without a screen all do."""
-    for _ in range(3):
+    for left in (2, 1, 0):
         try:
-            return tk.Tk()
+            root = tk.Tk()
         except tk.TclError:
+            if not left:
+                raise
             time.sleep(0.3)
-    return tk.Tk()
+        else:
+            break
+    root.option_clear()  # colours and fonts from an X resource file could make a text invisible
+    return root
 
 
 def _pixels(text: tk.Text) -> int:
@@ -398,6 +422,12 @@ def _pixels(text: tk.Text) -> int:
     text.update_idletasks()
     n = text.count("1.0", "end", "update", "ypixels")
     return int(n[0] if isinstance(n, tuple) else n or 1)
+
+
+def _is_whole(part: tk.Frame, foot: int) -> bool:
+    """Whether a part that cannot scroll is on the screen with all it has."""
+    high = part.winfo_height() >= part.winfo_reqheight() and part.winfo_rooty() + part.winfo_height() <= foot
+    return bool(part.winfo_viewable()) and high
 
 
 def _lines(text: tk.Text) -> int:

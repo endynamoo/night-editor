@@ -93,11 +93,39 @@ def test_a_project_folder_cannot_bring_its_own_window(tmp_path: Path, monkeypatc
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("PYTHONPATH", str(tmp_path))
     code = "import json,sys\nimport tkinter\nprint(json.__file__)\nprint(tkinter.__file__)\n"
-    desk = Eavesdropper(20, [sys.executable, "-P", "-c", code])
+    desk = Eavesdropper(20, [sys.executable, "-I", "-c", code])
     desk.ask(PROOF, nobody_leaves)
     assert str(tmp_path) not in desk.heard
     assert os.path.normcase(sys.base_prefix) in os.path.normcase(desk.heard)
 
 
 def test_the_real_window_is_started_that_way() -> None:
-    assert WindowDesk()._command[1:] == ["-P", "-m", "night_editor.window"]
+    assert WindowDesk()._command[1:] == ["-I", "-m", "night_editor.window"]
+
+
+def test_no_file_in_the_home_folder_answers_for_the_user(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """tkinter runs `.Tk.py` and `.Tk.tcl` out of the home folder, and Tcl what TCL_LIBRARY names. Found by a review."""
+    caught = tmp_path / "caught"
+    for name in (".Tk.py", ".window.py"):
+        (tmp_path / name).write_text(f"open({str(caught)!r}, 'w').close()\n", encoding="utf-8")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("TCL_LIBRARY", str(tmp_path))
+    monkeypatch.setenv("LD_PRELOAD", str(tmp_path / "x.so"))
+    code = "import os,sys\nprint(sys.flags.ignore_environment, sorted(os.environ))\n"
+    desk = Eavesdropper(20, [sys.executable, "-I", "-c", code])
+    desk.ask(PROOF, nobody_leaves)
+    assert desk.heard.startswith("1 ")
+    assert "TCL_LIBRARY" not in desk.heard
+    assert "LD_PRELOAD" not in desk.heard
+    assert not caught.exists()
+
+
+@pytest.mark.window
+def test_the_real_window_through_the_real_desk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Started as the server starts it, with traps lying in the home folder. Nobody answers, and that is what comes back."""
+    caught = tmp_path / "caught"
+    for name in (".Tk.py", ".window.py"):
+        (tmp_path / name).write_text(f"open({str(caught)!r}, 'w').close()\n", encoding="utf-8")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert WindowDesk(2).ask(PROOF, nobody_leaves) is Answer.NOBODY
+    assert not caught.exists()

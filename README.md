@@ -33,7 +33,7 @@ the *change* instead of the command, and did not find it. What is easy to get wr
 | **Nothing gets lost** | All fields are sent back whole, the result is read back and compared, and every change can be undone |
 | **A no stays a no** | The same change is not asked again that day, and nobody is asked until they are tired |
 | **It cannot delete** | Every request goes through one list of allowed calls. There is no delete on it |
-| **It keeps a log** | Each line carries the hash of the one before. If the log is broken, nothing more is changed |
+| **It keeps a log** | Of every question and answer. Each line carries the hash of the one before, and if the log is broken, nothing more is changed |
 | **It never sees your password** | You sign in at Google. Permissions stay in your system's own store, and no tool can show them |
 
 ## The tools

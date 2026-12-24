@@ -9,7 +9,7 @@ from typing import Any
 
 from night_editor.desk import Answer
 from night_editor.proof import Proof
-from night_editor.youtube import DATA, Reply
+from night_editor.youtube import DATA, Reply, YouTubeError
 
 MINE, THEIRS = "UC-mine", "UC-somebody-else"
 FILM, SECRET, FOREIGN = "aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc"
@@ -46,6 +46,7 @@ class FakeYouTube:
         self.fail_with: Reply | None = None
         self.garble: Callable[[dict[str, Any]], None] | None = None
         self.before_write: dict[str, Any] | None = None
+        self.lose_the_answer = False
         self.late = 0  # so many reads after a write still get the old state
 
     def send(
@@ -91,6 +92,8 @@ class FakeYouTube:
         new.setdefault("defaultAudioLanguage", "en-US")  # as the real one does, whatever is spoken
         self.videos[video_id]["snippet"] = {**old, **new}
         self.version[video_id] += 1
+        if self.lose_the_answer:
+            raise YouTubeError("YouTube could not be reached")
         return Reply(200, self._item(video_id))
 
     def somebody_else_edits(self, video_id: str, **words: Any) -> None:

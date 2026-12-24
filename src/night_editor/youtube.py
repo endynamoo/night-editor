@@ -5,6 +5,7 @@ Every request goes through `YouTube._call`, which knows a short list of what may
 
 from __future__ import annotations
 
+import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
@@ -55,6 +56,9 @@ class Transport(Protocol):
         body: Mapping[str, Any] | None,
         headers: Mapping[str, str],
     ) -> Reply: ...
+
+
+_CONTROL: Final = {"Cc", "Zl", "Zp", "Cs"}
 
 
 def tags_length(tags: tuple[str, ...]) -> int:
@@ -118,6 +122,10 @@ class VideoText:
             said.append(f"the tags have {n} characters together, {TAGS_MOST} are allowed")
         if any(c in self.title + self.description for c in "<>"):
             said.append("the title and the description may not contain < or >")
+        if any(unicodedata.category(c) in _CONTROL for c in self.title + "".join(self.tags)):
+            said.append("the title and the tags are one line each, without control characters")
+        if any(unicodedata.category(c) in _CONTROL for c in self.description if c not in "\n\t"):
+            said.append("the description has control characters in it")
         if len(set(self.tags)) != len(self.tags) or any(not t.strip() or "," in t for t in self.tags):
             said.append("each tag once, none empty, none with a comma")
         return said

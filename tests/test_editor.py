@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 
 import pytest
@@ -123,7 +124,8 @@ def test_when_the_caller_leaves_nothing_happens(office: Office) -> None:
     class Gone(BaseException): ...
 
     def left() -> None:
-        raise Gone
+        if office.desk.asked:  # while the question is open
+            raise Gone
 
     office.desk.answer = Answer.YES
     with pytest.raises(Gone):
@@ -231,7 +233,7 @@ def test_a_refusal_by_youtube_is_passed_on_and_logged(office: Office) -> None:
     assert office.events[-1] == "not written"
 
 
-words = st.text(st.characters(exclude_characters="<>", exclude_categories=["Cs"]), max_size=60)
+words = st.text(st.characters(exclude_characters="<>", exclude_categories=["Cs", "Cc", "Zl", "Zp"]), max_size=60)
 
 
 @settings(suppress_health_check=[HealthCheck.function_scoped_fixture], max_examples=60)
@@ -252,9 +254,91 @@ def test_for_any_words_shown_and_sent_are_the_same(
     assert sent["defaultAudioLanguage"] == "de"
 
 
-def test_a_long_reason_is_cut_and_stays_on_one_line() -> None:
+# --- What a review broke (2026-12-24). Each of these went through, or was shown wrongly, before. ---------------------
+
+
+@pytest.mark.parametrize("tags", [("vr\nnight train",), ("vr", "night\u2028train"), ("vr", "night\x00train")])
+def test_a_line_break_in_a_tag_cannot_hide_the_change(office: Office, tags: tuple[str, ...]) -> None:
+    office.desk.answer = Answer.YES
+    for words in ({"tags": tags}, {"tags": tags, "title": "New"}):
+        with pytest.raises(Refused, match="one line each"):
+            office.editor.edit_video(FILM, "why", nobody_leaves, **words)
+    assert office.site.writes == []
+
+
+def test_a_change_that_looks_like_none_is_never_asked() -> None:
+    old = VideoText("a", "", ("vr", "train"), {"defaultAudioLanguage": "en"})
+    video = Video("x" * 11, "", "c", "", "public", old, 0, 0, 0)
+    with pytest.raises(Refused, match="cannot be shown"):
+        make_proof(video, VideoText("a", "", ("vr\ntrain",), {"defaultAudioLanguage": "en"}), "?", "why")
+    with pytest.raises(Refused, match="cannot be shown"):
+        make_proof(
+            video, VideoText("b", "", ("vr", "train"), {"defaultAudioLanguage": "en", "categoryId": "1"}), "?", "why"
+        )
+
+
+@pytest.mark.parametrize("reason", ["a\u200bb", "one\ntwo", "\u202etxt"])
+def test_the_reason_is_plain(office: Office, reason: str) -> None:
+    with pytest.raises(Refused, match="one plain sentence"):
+        office.editor.edit_video(FILM, reason, nobody_leaves, title="New")
+    assert office.desk.asked == []
+
+
+def test_the_same_question_from_many_sides_at_once_is_asked_once(office: Office) -> None:
+    def ask(_: int) -> None:
+        with pytest.raises(Refused):
+            office.editor.edit_video(FILM, "why", nobody_leaves, title="New")
+
+    with ThreadPoolExecutor(12) as many:
+        list(many.map(ask, range(25)))
+    assert len(office.desk.asked) == 1
+
+
+def test_many_at_once_do_not_get_past_the_limit(office: Office) -> None:
+    office.desk.answer = Answer.YES
+
+    def edit(i: int) -> bool:
+        try:
+            office.editor.edit_video(FILM, "why", nobody_leaves, title=f"Take {i}")
+        except Refused:
+            return False
+        return True
+
+    with ThreadPoolExecutor(12) as many:
+        assert sum(many.map(edit, range(20))) == 3
+    assert len(office.site.writes) == 3
+
+
+def test_who_stops_waiting_for_a_turn_leaves(office: Office) -> None:
+    class Gone(BaseException): ...
+
+    def left() -> None:
+        raise Gone
+
+    with office.editor._turn(nobody_leaves), pytest.raises(Gone):
+        office.editor.edit_video(FILM, "why", left, title="New")
+    assert office.desk.asked == []
+
+
+def test_a_lost_answer_does_not_make_a_change_unmade(office: Office) -> None:
+    office.desk.answer = Answer.YES
+    office.site.lose_the_answer = True
+    done = office.editor.edit_video(FILM, "why", nobody_leaves, title="New")
+    assert done.video.text.title == "New"
+    assert office.events[-1] == "written"
+    assert office.ledger.count_today("written") == 1
+
+
+def test_only_changes_that_were_made_are_listed_and_undone(office: Office) -> None:
+    office.desk.answer = Answer.YES
+    done = office.editor.edit_video(FILM, "why", nobody_leaves, title="New")
+    office.site.fail_with = Reply(403, {"error": {"message": "no"}})
+    with pytest.raises(YouTubeError):
+        office.editor.edit_video(FILM, "why", nobody_leaves, title="Never")
+    assert [c.id for c in office.editor.changes(9)] == [done.change_id]
+
+
+def test_a_long_reason_is_cut() -> None:
     old = VideoText("a", "", ())
     video = Video("x" * 11, "", "c", "", "public", old, 0, 0, 0)
-    proof = make_proof(video, VideoText("b", "", ()), "?", "line\n" * 200)
-    assert "\n" not in proof.reason
-    assert len(proof.reason) == 300
+    assert len(make_proof(video, VideoText("b", "", ()), "?", "word " * 200).reason) == 300

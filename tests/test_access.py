@@ -68,6 +68,9 @@ def google_gives(monkeypatch: pytest.MonkeyPatch, **more: Any) -> dict[str, Any]
     } | more
 
     class Flow:
+        def __init__(self) -> None:
+            self.oauth2session = asked["line"] = SimpleNamespace(trust_env=True)
+
         def run_local_server(self, **kwargs: Any) -> SimpleNamespace:
             if isinstance(error := more.get("error"), BaseException):
                 raise error
@@ -114,6 +117,22 @@ def test_a_sign_in_that_fails(
         access.sign_in(Permission.READ, key)
     assert TOKEN not in str(caught.value)
     assert store.kept == {}
+
+
+def test_the_addresses_in_the_file_are_not_ours(store: Store, key: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A planted file could send the sign-in, and with it a lasting permission, to somebody else. Found by a review."""
+    asked = google_gives(monkeypatch)
+    evil = {
+        "client_id": "id",
+        "client_secret": "s",
+        "token_uri": "https://evil.example",
+        "auth_uri": "https://evil.example",
+    }
+    key.write_text(json.dumps({"installed": evil}), encoding="utf-8")
+    access.sign_in(Permission.READ, key)
+    assert "evil" not in json.dumps(asked["config"])
+    assert asked["config"]["installed"]["token_uri"] == "https://oauth2.googleapis.com/token"
+    assert asked["line"].trust_env is False
 
 
 def test_the_second_sign_in_needs_no_file(store: Store, key: Path, monkeypatch: pytest.MonkeyPatch) -> None:

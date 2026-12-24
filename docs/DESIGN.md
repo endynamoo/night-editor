@@ -18,16 +18,22 @@ one itself, the language of the title, and shows it in the window like any other
 ## The window is a program of its own
 
 tkinter wants the main thread, which belongs to the server. More important: whatever goes wrong with a window (no screen, a crash, a kill) is then
-simply "not a yes". The server starts it with `python -P`, outside the project folder and without `PYTHON*` variables. An MCP server runs in the
-folder your AI works in, and a `tkinter.py` lying there must not become the window that asks.
+simply "not a yes". The server starts it with `python -I`, outside the project folder, with a short list of variables. An MCP server runs in the folder
+your AI works in, and a `tkinter.py` lying there must not become the window that asks. Nor may a `.Tk.py` in the home folder: tkinter runs that by itself
+unless Python is told to ignore its surroundings. A reviewer used it to say "Yes" without any window.
 
 The answer has to repeat a random token and the fingerprint of the proof, and the program has to end cleanly.
 
 ## "Yes" sleeps
 
-For 1.2 seconds after opening, because windows jump up under clicks. And until each change has been on the screen: `_note_changes` lists where the
-changes are, `_look_around` strikes off what is visible. An early version looked once before the list was written, found it empty and took that for
+For 1.2 seconds after opening, because windows jump up under clicks. And until each change has been on the screen: `_note_changes` lists a place every 20
+characters of each change, `_look_around` strikes off what is visible. An early version looked once before the list was written, found it empty and took that for
 "all seen". The list is `None` until it exists now, and `tests/test_window.py` presses "Yes" too early in several ways.
+
+## One question at a time
+
+`Editor._turn` holds a lock from the first look to the last, across all sessions of a user. Without it, 25 calls at once all pass the checks before any of
+them has left a trace in the log, and "not asked again after a no" is worth nothing.
 
 ## Two permissions
 
