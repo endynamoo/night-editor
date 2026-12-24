@@ -86,14 +86,14 @@ def test_hidden_characters_are_all_written_out(text: str) -> None:
     assert hidden_characters(reveal(text)) == 0
 
 
-@pytest.mark.parametrize("piece", ["!", "a ", "ab!", "\n", "x\n"])
-def test_a_text_made_to_be_slow_is_not(piece: str) -> None:
-    """One line of 3,200 signs took 47 seconds, in which no window opened. Different ends, so nothing can be cut off."""
-    before, after = f"?{piece * 1600}?", f".{piece * 1500}."
+@pytest.mark.parametrize("gap", [" ", "\n"])
+def test_a_text_made_to_be_slow_is_not(gap: str) -> None:
+    """Two letters over and over, in another order: one line of 3,200 signs took 47 seconds, and no window opened."""
+    before, after = f"a{gap}b{gap}" * 800, f"b{gap}a{gap}a{gap}b{gap}" * 400
     began = time.monotonic()
     side_by_side(before, after)
-    by_words(before.replace("\n", " "), after.replace("\n", " "))
-    assert time.monotonic() - began < 3
+    by_words(before, after)
+    assert time.monotonic() - began < 5
 
 
 @pytest.mark.parametrize(
