@@ -16,7 +16,7 @@ you the exact change in the chat and to wait for your approval. [youtube-mcp-cli
 before replies and deletions. (As of December 24, 2026, from their own descriptions.)
 
 Night Editor does not leave the asking to the AI. **The server itself opens a window, shows the change, and takes its answer from there.** The AI cannot
-write what stands in it, cannot answer it, and cannot switch it off.
+leave anything out of it, cannot answer it, and cannot switch it off.
 
 What is easy to get wrong with YouTube in particular:
 
