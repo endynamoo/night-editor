@@ -11,8 +11,14 @@ likes. When it wants to change something, a window opens on your screen with the
 
 ## Why
 
-There are good MCP servers that change videos, and good gates that ask before any tool runs. I looked for one that does both and shows you
-the *change* instead of the command, and did not find it. What is easy to get wrong with YouTube in particular:
+Many MCP servers can change YouTube videos, and some of them ask first. [vidIQ's](https://github.com/vid-io/vidiq-mcp) instructions tell the AI to show
+you the exact change in the chat and to wait for your approval. [youtube-mcp-cli](https://github.com/thenavidm/youtube-mcp-cli) lets your AI program ask
+before replies and deletions. (As of December 24, 2026, from their own descriptions.)
+
+Night Editor does not leave the asking to the AI. **The server itself opens a window, shows the change, and takes its answer from there.** The AI cannot
+write what stands in it, cannot answer it, and cannot switch it off.
+
+What is easy to get wrong with YouTube in particular:
 
 - **An update clears what it does not mention.** Send a new title alone, and the description and the tags are gone.
 - **A long description hides a small change.** One swapped link in 5,000 characters is easy to miss.

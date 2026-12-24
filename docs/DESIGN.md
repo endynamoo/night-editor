@@ -46,6 +46,8 @@ Comments go to the AI with a note that they are data. That helps, and it is not 
 
 ## Things left out
 
-- **A general gate for any MCP server.** Those exist. They cannot show what a call does to a video, only the call.
+- **A general gate for any MCP server.** Those exist. They see the call, not what it does to a video.
+- **Asking in the chat.** It is simpler, and some servers do it. But then the AI says what it is about to do and reports what you answered. After a misleading
+  comment, both are what cannot be trusted.
 - **"Always allow".** It is what one clicks on the third day, and then there is no gate.
 - **A web page instead of a window.** It would need a port, and anything on the computer can talk to a port.
