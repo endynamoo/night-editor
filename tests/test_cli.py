@@ -26,9 +26,13 @@ def test_setup_says_what_to_do(capsys: pytest.CaptureFixture[str]) -> None:
     assert "Personal mode" in capsys.readouterr().out
 
 
-def test_login_without_a_file_explains_instead_of_failing(capsys: pytest.CaptureFixture[str]) -> None:
-    assert cli.main(["login"]) == 1
-    assert "client_secret" in capsys.readouterr().out
+def test_login_without_a_file_says_what_is_missing(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = type("Empty", (), {"get_password": lambda *_: None})()
+    monkeypatch.setattr("keyring.get_keyring", lambda: store)
+    assert cli.main(["login"]) == 2
+    assert "night-editor setup" in capsys.readouterr().err
 
 
 def test_the_log_for_the_person(places: Places, capsys: pytest.CaptureFixture[str]) -> None:

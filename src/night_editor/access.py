@@ -26,6 +26,7 @@ from night_editor.youtube import Reply, YouTubeError
 
 _TOKEN_AT = "https://oauth2.googleapis.com/token"  # noqa: S105  (an address)
 _SECONDS = 30
+_GOOGLE = {"auth_uri": "https://accounts.google.com/o/oauth2/auth", "token_uri": _TOKEN_AT}
 
 
 class Permission(Enum):
@@ -53,22 +54,46 @@ def _store() -> keyring.backend.KeyringBackend:
     return store
 
 
-def sign_in(permission: Permission, client_file: Path) -> None:
+def _client(client_file: Path | None) -> dict[str, Any]:
+    """The user's own key: out of the file from Google Cloud, or the one of the other permission."""
+    if client_file is not None:
+        try:
+            data = json.loads(client_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raise AccessError(f"{client_file.name} cannot be read") from None
+        if not isinstance(data, dict) or "installed" not in data:
+            raise AccessError(f"{client_file.name} is not the file of a desktop app from Google Cloud")
+        return data
+    for permission in Permission:
+        if kept := _store().get_password(APP, permission.value):
+            one = json.loads(kept)
+            return {"installed": {"client_id": one["client_id"], "client_secret": one["client_secret"], **_GOOGLE}}
+    raise AccessError("the first sign-in needs the file from Google Cloud: night-editor setup")
+
+
+def sign_in(permission: Permission, client_file: Path | None = None) -> None:
     """Opens the browser. What comes back goes straight into the store."""
-    store = _store()
+    store, client = _store(), _client(client_file)
     try:
-        flow = InstalledAppFlow.from_client_secrets_file(
-            str(client_file), scopes=list(permission.scopes), autogenerate_code_verifier=True
+        flow = InstalledAppFlow.from_client_config(
+            client, scopes=list(permission.scopes), autogenerate_code_verifier=True
         )
-        given = flow.run_local_server(port=0, open_browser=True, timeout_seconds=300, prompt="consent select_account")
+        given = flow.run_local_server(
+            port=0,
+            open_browser=True,
+            timeout_seconds=300,
+            prompt="consent select_account",
+            authorization_prompt_message="Your browser opens now. If it does not, open this:\n\n{url}\n",
+            success_message="Night Editor: thank you, you can close this page.",
+        )
     except WSGITimeoutError:
         raise AccessError("nobody finished the sign-in within five minutes") from None
     except OAuth2Error as error:
         raise AccessError(f"Google did not allow it ({error.error})") from None
     except Warning:  # oauthlib raises one when the boxes on Google's page were not all ticked, or more came back
         raise AccessError("what Google allowed is not what was asked for; please tick all the boxes there") from None
-    except ValueError:
-        raise AccessError(f"{client_file.name} is not the file of a desktop app from Google Cloud") from None
+    except (KeyError, ValueError):
+        raise AccessError("Google Cloud's file is not that of a desktop app") from None
     if not given.refresh_token:
         raise AccessError("Google gave no lasting permission; please try again")
     if set(given.granted_scopes or given.scopes or ()) - set(permission.scopes):

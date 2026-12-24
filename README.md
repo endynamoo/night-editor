@@ -55,7 +55,7 @@ You need [uv](https://docs.astral.sh/uv/) and Python 3.11 or newer. On Linux, Py
    ```bash
    uv tool install git+https://github.com/endynamoo/night-editor
    night-editor login --client client_secret.json
-   night-editor login --client client_secret.json --write
+   night-editor login --write
    ```
 
 3. **Tell your AI program about it:**

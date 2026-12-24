@@ -50,6 +50,13 @@ def store() -> Iterator[Store]:
     keyring.set_keyring(before)
 
 
+@pytest.fixture
+def key(tmp_path: Path) -> Path:
+    file = tmp_path / "client_secret.json"
+    file.write_text(json.dumps({"installed": {"client_id": "id", "client_secret": "s"}}), encoding="utf-8")
+    return file
+
+
 def google_gives(monkeypatch: pytest.MonkeyPatch, **more: Any) -> dict[str, Any]:
     asked: dict[str, Any] = {}
     given = {
@@ -66,17 +73,17 @@ def google_gives(monkeypatch: pytest.MonkeyPatch, **more: Any) -> dict[str, Any]
                 raise error
             return SimpleNamespace(**given)
 
-    def from_file(name: str, scopes: list[str], **kwargs: Any) -> Flow:
-        asked.update(name=name, scopes=scopes, **kwargs)
+    def from_config(config: dict[str, Any], scopes: list[str], **kwargs: Any) -> Flow:
+        asked.update(config=config, scopes=scopes, **kwargs)
         return Flow()
 
-    monkeypatch.setattr("google_auth_oauthlib.flow.InstalledAppFlow.from_client_secrets_file", from_file)
+    monkeypatch.setattr("google_auth_oauthlib.flow.InstalledAppFlow.from_client_config", from_config)
     return asked
 
 
-def test_signing_in_asks_for_no_more_than_it_needs(store: Store, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_signing_in_asks_for_no_more_than_it_needs(store: Store, key: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     asked = google_gives(monkeypatch)
-    access.sign_in(Permission.READ, Path("client.json"))
+    access.sign_in(Permission.READ, key)
     assert all(s.endswith(".readonly") for s in asked["scopes"])
     assert asked["autogenerate_code_verifier"] is True
     assert access.is_signed_in(Permission.READ)
@@ -84,10 +91,10 @@ def test_signing_in_asks_for_no_more_than_it_needs(store: Store, monkeypatch: py
     assert json.loads(store.kept["night-editor", "read"])["refresh_token"] == TOKEN
 
 
-def test_more_than_was_asked_for_is_not_kept(store: Store, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_more_than_was_asked_for_is_not_kept(store: Store, key: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     google_gives(monkeypatch, granted_scopes=[*Permission.READ.scopes, "https://www.googleapis.com/auth/youtube"])
     with pytest.raises(AccessError, match="more than was asked"):
-        access.sign_in(Permission.READ, Path("client.json"))
+        access.sign_in(Permission.READ, key)
     assert store.kept == {}
 
 
@@ -96,20 +103,40 @@ def test_more_than_was_asked_for_is_not_kept(store: Store, monkeypatch: pytest.M
     [
         (AccessDeniedError(), "access_denied"),
         (Warning(f"Scope has changed {TOKEN}"), "tick all the boxes"),
-        (ValueError("Client secrets must be for a web or installed app."), "not the file of a desktop app"),
+        (ValueError("Client secrets must be for a web or installed app."), "not that of a desktop app"),
     ],
 )
-def test_a_sign_in_that_fails(store: Store, monkeypatch: pytest.MonkeyPatch, error: Exception, said: str) -> None:
+def test_a_sign_in_that_fails(
+    store: Store, key: Path, monkeypatch: pytest.MonkeyPatch, error: Exception, said: str
+) -> None:
     google_gives(monkeypatch, error=error)
     with pytest.raises(AccessError, match=said) as caught:
-        access.sign_in(Permission.READ, Path("client.json"))
+        access.sign_in(Permission.READ, key)
     assert TOKEN not in str(caught.value)
     assert store.kept == {}
 
 
-def test_signing_out(store: Store, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_second_sign_in_needs_no_file(store: Store, key: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    asked = google_gives(monkeypatch)
+    access.sign_in(Permission.READ, key)
+    key.unlink()
+    access.sign_in(Permission.WRITE)
+    assert asked["config"]["installed"]["client_id"] == "id"
+    assert asked["scopes"] == list(Permission.WRITE.scopes)
+
+
+@pytest.mark.parametrize("text", ["", "[]", '{"web": {}}'])
+def test_another_file_than_the_key(store: Store, key: Path, text: str) -> None:
+    key.write_text(text, encoding="utf-8")
+    with pytest.raises(AccessError, match=r"client_secret\.json"):
+        access.sign_in(Permission.READ, key)
+    with pytest.raises(AccessError, match="needs the file"):
+        access.sign_in(Permission.WRITE)
+
+
+def test_signing_out(store: Store, key: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     google_gives(monkeypatch)
-    access.sign_in(Permission.WRITE, Path("client.json"))
+    access.sign_in(Permission.WRITE, key)
     assert access.sign_out(Permission.WRITE) is True
     assert access.sign_out(Permission.WRITE) is False
     assert store.kept == {}

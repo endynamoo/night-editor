@@ -92,6 +92,7 @@ class Editor:
         swaps: tuple[Swap, ...] = (),
         tags: tuple[str, ...] | None = None,
     ) -> Done:
+        self._may_write()
         if description is not None and swaps:
             raise Refused("either a new description or places to replace in the old one, not both")
         video = self.youtube.video(video_id)
@@ -106,10 +107,15 @@ class Editor:
 
     def undo(self, change_id: str | None, reason: str, check: Callable[[], None]) -> Done:
         """Puts the words back that a change replaced. It is a change itself, and asked about like any other."""
+        self._may_write()
         cutting = self._find(change_id)
         video = self.youtube.video(cutting.video_id)
         new = video.text.with_words_of(VideoText.from_snippet(cutting.before))
         return self._change("undo", video, new, f"Take back the change of {cutting.at[:10]}?", reason, check)
+
+    def _may_write(self) -> None:
+        if not self.youtube.can_write:
+            raise Refused(_READ_ONLY)
 
     def _find(self, change_id: str | None) -> Cutting:
         cutting = self.archive.get(change_id) if change_id else next(iter(self.archive.newest(1)), None)
@@ -120,8 +126,6 @@ class Editor:
     def _change(
         self, tool: str, video: Video, new: VideoText, question: str, reason: str, check: Callable[[], None]
     ) -> Done:
-        if not self.youtube.can_write:
-            raise Refused(_READ_ONLY)
         proof = make_proof(video, new, question, reason)
         if not proof.changes:
             raise Refused("nothing would change: the video already says that")
