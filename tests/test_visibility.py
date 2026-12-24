@@ -63,6 +63,28 @@ def test_later_is_shown_by_the_users_clock_and_stays_private_until_then(office: 
     assert "publishAt" not in office.site.videos[SECRET]["status"]
     assert office.desk.asked[1].changes[0].before == change.after
 
+    office.editor.undo(None, "back again", nobody_leaves)
+    assert "publishAt" in office.site.videos[SECRET]["status"], "a schedule comes back as well"
+    assert office.desk.asked[2].alarms
+
+
+def test_a_time_that_passes_while_the_question_is_open_publishes_nothing(
+    office: Office, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """YouTube would take it for "now"."""
+    office.desk.answer = Answer.YES
+    office.desk.meanwhile = lambda: monkeypatch.setattr("night_editor.editor._has_passed", bool)
+    with pytest.raises(Refused, match="its time has passed"):
+        show(office, SECRET, "public", "2099-01-01T12:00")
+    assert "publishAt" not in office.site.videos[SECRET]["status"]
+
+
+def test_a_visibility_nobody_knows_does_not_silence_the_alarm(office: Office) -> None:
+    office.site.videos[SECRET]["status"]["privacyStatus"] = "publicish"
+    with pytest.raises(Refused):
+        show(office, SECRET, "public")
+    assert office.desk.asked[0].alarms
+
 
 @pytest.mark.parametrize(
     ("privacy", "at", "why"),
@@ -144,6 +166,13 @@ def test_only_those_that_change_are_shown(office: Office) -> None:
     assert office.desk.asked[0].changes[0].after == "Education \u00b7 Not out yet"
     with pytest.raises(Refused, match="nothing would change"):
         office.editor.set_category((FILM,), "Education", "why", nobody_leaves)
+
+
+def test_the_same_videos_in_another_order_are_the_same_question(office: Office) -> None:
+    for videos in ((FILM, SECRET), (SECRET, FILM)):
+        with pytest.raises(Refused):
+            office.editor.set_category(videos, "Education", "why", nobody_leaves)
+    assert len(office.desk.asked) == 1
 
 
 def test_one_foreign_video_and_nobody_is_asked(office: Office) -> None:

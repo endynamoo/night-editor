@@ -138,7 +138,7 @@ def is_signed_in(permission: Permission) -> bool:
 
 _PLACE = re.compile(r"https://[a-z-]{1,40}\.googleapis\.com/upload/youtube/v3/videos\?[^\s\\]+")
 _PIECE = 8 * 1024 * 1024  # a multiple of 256 KB, says YouTube
-_TRIES = 6
+_TRIES = 8
 _MORE = 308  # "go on"
 _TROUBLE = 500
 
@@ -245,6 +245,8 @@ class Session:
             )
         except (GoogleAuthError, RequestException):
             raise YouTubeError("YouTube could not be reached; nothing was sent") from None
+        if r.status_code >= _TROUBLE:
+            raise YouTubeError(f"YouTube answered {r.status_code}; nothing was sent")
         if r.status_code != requests.codes.ok:
             return _reply(r)
         place = r.headers.get("Location", "")
@@ -273,37 +275,52 @@ class Session:
         self, place: str, piece: bytes, start: int, size: int, *, last: bool, check: Callable[[], None]
     ) -> requests.Response:
         """One piece, and if the line breaks, what is missing of it. What is sent again comes out of the memory, not out
-        of the file: that one may have been changed since."""
+        of the file: that one may have been changed since.
+
+        Once the last piece was on its way and no answer came, there may be a video, whatever goes wrong after that.
+        """
         end, at = start + len(piece), start
-        for turn in range(_TRIES):
+        trouble = 0
+        asking = open_end = False  # asking: how far did it get?
+        while trouble < _TRIES:
+            was_open, open_end = open_end, open_end or (last and not asking)
+            rest, part = (b"", "*") if asking else (piece[at - start :], f"{at}-{end - 1}")
             try:
-                if turn:
-                    time.sleep(2 ** (turn - 1))
-                    check()
-                    r = self._put(place, b"", f"bytes */{size}")  # how far did it get?
-                    if r.status_code >= _TROUBLE:
-                        continue
-                    if r.status_code != _MORE:
+                r = self._put(place, rest, f"bytes {part}/{size}")
+            except YouTubeError:  # signed out meanwhile, or the store is locked
+                if open_end:
+                    break
+                raise
+            if r is not None and r.status_code < _TROUBLE:
+                if r.status_code != _MORE:
+                    if r.ok or not was_open:
                         return r
-                    at = _received(r)
-                    if at == end and not last:
-                        return r
-                    if not start <= at <= end:
-                        raise YouTubeError("YouTube lost a part of the file; nothing is there")
-                r = self._put(place, piece[at - start :], f"bytes {at}-{end - 1}/{size}")
-            except (GoogleAuthError, RequestException):
-                continue
-            if r.status_code < _TROUBLE and (r.status_code != _MORE or (_received(r) == end and not last)):
-                return r
-        if last:
+                    break
+                at = _received(r)
+                if at == end and not last:
+                    return r
+                if not start <= at <= end:
+                    raise YouTubeError("YouTube lost a part of the file; nothing is there")
+                if at < end:
+                    trouble, asking = trouble + 1, False
+                    continue
+            trouble, asking = trouble + 1, True
+            time.sleep(2 ** (trouble - 1))
+            if not open_end:
+                check()
+        if open_end:
             raise NoAnswer("the line broke at the very end of the upload")
         raise YouTubeError("the line broke during the upload; YouTube never got all of it")
 
-    def _put(self, place: str, data: bytes, part: str) -> requests.Response:
+    def _put(self, place: str, data: bytes, part: str) -> requests.Response | None:
+        """Nothing if the line broke."""
         headers = {"Content-Range": part}
-        r: requests.Response = self._open().request(
-            "PUT", place, data=data, headers=headers, timeout=_SECONDS, allow_redirects=False
-        )
+        try:
+            r: requests.Response = self._open().request(
+                "PUT", place, data=data, headers=headers, timeout=_SECONDS, allow_redirects=False
+            )
+        except (GoogleAuthError, RequestException):
+            return None
         return r
 
 

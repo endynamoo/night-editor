@@ -39,6 +39,7 @@ class Moving:
     """A video file on this computer that the window can show."""
 
     file: str
+    sha256: str
     width: int
     height: int
     seconds: int
@@ -107,7 +108,7 @@ class Proof:
             said += [f"A new link in the {name} whose name can deceive: {_short(link)}" for link in odd[:ODD_SHOWN]]
             if len(odd) > ODD_SHOWN:
                 said.append(f"And {len(odd) - ODD_SHOWN} more new links like that")
-            if c.field == "Visibility" and "public" in c.after and not c.before.startswith("public"):
+            if c.field == "Visibility" and "public" in c.after and not c.before.startswith("public:"):
                 said.append("Everyone will be able to see this video, and YouTube may tell your subscribers")
             if c.field == "Tags":
                 old, new = c.before.split("\n"), c.after.split("\n")
@@ -143,7 +144,7 @@ class Proof:
             pictures=tuple(Picture(**{str(k): str(v) for k, v in p.items()}) for p in data.get("pictures", ())),
             still=str(data.get("still", "")),
             words=str(data.get("words", "")),
-            moving=Moving(str(m["file"]), int(m["width"]), int(m["height"]), int(m["seconds"]))
+            moving=Moving(str(m["file"]), str(m["sha256"]), int(m["width"]), int(m["height"]), int(m["seconds"]))
             if (m := data.get("moving"))
             else None,
             video=NewVideo(**{str(k): str(v) for k, v in film.items()}) if (film := data.get("video")) else None,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import os
 import random
 import tkinter as tk
@@ -332,7 +333,7 @@ def test_yes_sleeps_while_a_picture_is_cut_off(
 # --- A new video ----------------------------------------------------------------------------------------------------
 
 FACTS = NewVideo("1080 \u00d7 1920, 0:13 long, 21.0 MB", "Gaming \u00b7 not made for kids")
-NOWHERE = Moving(r"C:\films\new.mp4", 1080, 1920, 13)
+NOWHERE = Moving(r"C:\films\new.mp4", "", 1080, 1920, 13)
 
 
 def test_a_new_video_shows_its_file_and_all_its_words(opened: Callable[[Proof], Window]) -> None:
@@ -374,15 +375,21 @@ def test_play_opens_that_very_file(opened: Callable[[Proof], Window], monkeypatc
     played: list[str] = []
     monkeypatch.setattr("night_editor.window._play", played.append)
     w = opened(Proof("Upload?", "T", "", (Change("Title", "", "A film"),), "why", video=FACTS, moving=NOWHERE))
-    next(b for b in buttons(w.root) if b not in {w._yes, w._no}).press()
+    play = next(b for b in buttons(w.root) if b not in {w._yes, w._no})
+    play.press()
+    assert played == [], "a click meant for another window"
+    wait(w, SLEEP_MS + 100)
+    play.press()
     assert played == [NOWHERE.file]
     assert w.said == "nobody"
 
 
 def test_a_video_moves_stands_still_and_jumps(opened: Callable[[Proof], Window], tmp_path: Path) -> None:
-    film = Moving(str(real_film(tmp_path / "x.mp4")), 320, 180, 2)
+    path = real_film(tmp_path / "x.mp4")
+    film = Moving(str(path), hashlib.sha256(path.read_bytes()).hexdigest(), 320, 180, 2)
     w = opened(Proof("Upload?", "T", "", (Change("Title", "", "A film"),), "why", video=FACTS, moving=film))
     screen = w.screen
+    assert screen
     wait(w, SLEEP_MS + 900)
     assert w._yes.awake
     assert screen.drawn > 5
@@ -402,14 +409,35 @@ def test_a_video_moves_stands_still_and_jumps(opened: Callable[[Proof], Window],
     assert screen._projector.poll() is not None, "nothing goes on behind a closed window"
 
 
-def test_a_video_that_cannot_be_drawn_does_not_stop_the_question(
+def test_a_video_that_cannot_be_drawn_says_so_before_yes_wakes(
     opened: Callable[[Proof], Window], tmp_path: Path
 ) -> None:
     (tmp_path / "x.mp4").write_bytes(b"nothing")
-    film = Moving(str(tmp_path / "x.mp4"), 1080, 1920, 13)
+    film = Moving(str(tmp_path / "x.mp4"), hashlib.sha256(b"nothing").hexdigest(), 1080, 1920, 13)
     w = opened(Proof("Upload?", "T", "", (Change("Title", "", "A film"),), "why", video=FACTS, moving=film))
+    assert w.screen
+    w._slept = True
+    w._look_around()
+    assert not w._yes.awake
+    assert w._hint == "The video is being opened"
     wait(w, SLEEP_MS + 900)
     assert w.screen.drawn == 0
+    said = [str(w.screen.bar.itemcget(i, "text")) for i in w.screen.bar.find_all()]  # type: ignore[no-untyped-call]
+    assert said == ["Cannot be shown. Use Play"]
+    box = w.screen.bar.bbox("all")
+    assert box[2] <= w.screen.bar.winfo_width()
+    assert box[3] <= w.screen.bar.winfo_height() + 1
+    assert w._yes.awake
+
+
+def test_a_projector_that_hangs_is_given_up(opened: Callable[[Proof], Window], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("night_editor.screen.PATIENCE_MS", 300)
+    monkeypatch.setattr("night_editor.screen.Screen._fetch", lambda _: None)
+    w = opened(Proof("Upload?", "T", "", (Change("Title", "", "A film"),), "why", video=FACTS, moving=NOWHERE))
+    wait(w, SLEEP_MS + 600)
+    assert w.screen
+    assert w.screen.settled
+    assert w.screen._projector.wait(10) is not None
     assert w._yes.awake
 
 

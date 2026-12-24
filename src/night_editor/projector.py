@@ -9,12 +9,14 @@ it belongs to and its time.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import struct
 import sys
 import threading
 from collections.abc import Iterator
+from itertools import chain
 from typing import TYPE_CHECKING, BinaryIO, Final
 
 if TYPE_CHECKING:
@@ -40,24 +42,36 @@ class Jumps:
 
 
 def pictures(file: BinaryIO, width: int, height: int, jumps: Jumps) -> Iterator[tuple[int, float, bytes]]:
-    """Over and over, until nobody looks any more. The format is given, so that nothing in the file chooses one."""
+    """What is on the screen at each moment, over and over, until nobody looks any more. The format is given, so that
+    nothing in the file chooses one."""
     import av  # noqa: PLC0415  (here, so that the window, which knows this module too, never has it)
+    from av.stream import Disposition  # noqa: PLC0415
 
     with av.open(file, "r", format="mov") as film:
-        stream = film.streams.video[0]
+        # A cover counts as a video as well, one with a single picture. It is not the film.
+        (stream,) = (s for s in film.streams.video if not s.disposition & Disposition.attached_pic)
         stream.codec_context.thread_type = "AUTO"
+        stream.codec_context.thread_count = 4  # each keeps whole pictures in the memory
+        end = (film.duration or 0) / av.time_base
         number, start = 0, 0.0
         while True:
             film.seek(int(start * av.time_base))
             due, drawn = start, 0
-            for frame in film.decode(stream):
+            held: av.VideoFrame | None = None
+            for frame in chain(film.decode(stream), (None,)):
+                # One picture stands until the next one comes, and the last one until the end. That can be long.
+                until = frame.time if frame is not None else max(end, due + 1 / PICTURES)
+                if until is None:
+                    continue
+                points = b""
+                while held is not None and due < until and jumps.number == number:
+                    points = points or _drawn(held, width, height)
+                    yield number, due, points
+                    due += 1 / PICTURES
+                    drawn += 1
                 if jumps.number != number:
                     break
-                if frame.time is None or frame.time < due:
-                    continue
-                due = max(due + 1 / PICTURES, frame.time)
-                drawn += 1
-                yield number, frame.time, _drawn(frame, width, height)
+                held = frame
             if jumps.number != number:
                 number, start = jumps.number, jumps.to
             elif not drawn and not start:
@@ -77,6 +91,9 @@ def main() -> int:
     out = sys.stdout.buffer
     try:
         with open(letter["file"], "rb") as file:  # noqa: PTH123
+            if hashlib.file_digest(file, "sha256").hexdigest() != letter["sha256"]:
+                return 1  # another one than that which would be sent
+            file.seek(0)
             for number, at, picture in pictures(file, letter["width"], letter["height"], Jumps(sys.stdin.buffer)):
                 out.write(HEAD.pack(number, at) + picture)
                 out.flush()

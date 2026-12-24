@@ -16,6 +16,7 @@ import subprocess
 import sys
 import time
 import tkinter as tk
+from collections.abc import Callable
 from datetime import datetime
 from io import BytesIO
 from tkinter import font as tkfont
@@ -67,6 +68,7 @@ class Window:
         self._slept = self._seen_all = self._looking = False
         self._width = 0
         self._column = 0  # what the video beside the texts takes of it
+        self.screen: Screen | None = None
 
         self._foot(root)  # first, so that a small screen never cuts it off
         self._masthead(root)
@@ -224,7 +226,8 @@ class Window:
         sheet = self._sheet(side, "Video", grows=False)
         if proof.moving:
             size = _within(proof.moving.width, proof.moving.height, round(VIDEO_WIDE * unit), high)
-            self.screen = Screen(sheet, look, proof.moving.file, size, proof.moving.seconds)
+            least = round(VIDEO_LEAST * unit)
+            self.screen = Screen(sheet, look, fonts.small, proof.moving, size, least, self._look_around)
             self.screen.pack(padx=INSET, pady=(INSET, 0))
             wide = size[0]
         else:
@@ -242,9 +245,13 @@ class Window:
         buttons = tk.Frame(sheet, bg=look.sheet)
         buttons.pack(fill="x", padx=INSET, pady=INSET)
         if moving := proof.moving:
-            Button(buttons, look, fonts.bold, "Play", lambda: _play(moving.file), strong=False).pack(side="left")
+            Button(buttons, look, fonts.bold, "Play", self._once_awake(lambda: _play(moving.file)), strong=False).pack(
+                side="left"
+            )
         if proof.url:
-            watch = Button(buttons, look, fonts.bold, "Watch", lambda: _watch(proof.url), strong=False)
+            watch = Button(
+                buttons, look, fonts.bold, "Watch", self._once_awake(lambda: _watch(proof.url)), strong=False
+            )
             watch.pack(side="left", padx=(BETWEEN if proof.moving else 0, 0))
         self.root.update_idletasks()
         self._column = side.winfo_reqwidth() + BETWEEN
@@ -410,10 +417,16 @@ class Window:
             unseen.difference_update(_on_screen(text, foot))
         whole = settled and all(_is_whole(s, foot) for s in self._firm)
         room = whole and all(c.winfo_viewable() for c in self._columns)
-        self._seen_all = self._seen_all or (whole and not any(self._unseen))
-        self._hint = (
-            "" if self._seen_all else "Scroll to see every change first" if room else "Make the window larger first"
-        )
+        opened = self.screen is None or self.screen.settled
+        self._seen_all = self._seen_all or (whole and opened and not any(self._unseen))
+        if self._seen_all:
+            self._hint = ""
+        elif not room:
+            self._hint = "Make the window larger first"
+        elif any(self._unseen):
+            self._hint = "Scroll to see every change first"
+        else:
+            self._hint = "The video is being opened"
         self._yes.awake = self._slept and self._seen_all
 
     # --- The answer --------------------------------------------------------------------------------------------------
@@ -433,6 +446,10 @@ class Window:
         self._yes.pack(side="right")
         self._no = Button(foot, look, bold, "No", self._refuse, strong=True)
         self._no.pack(side="right", padx=(0, 12))
+
+    def _once_awake(self, run: Callable[[], None]) -> Callable[[], None]:
+        """For a button that opens something: not by a click that was meant for another window."""
+        return lambda: run() if self._slept else None
 
     def _refuse(self) -> None:
         """A No lasts for the day, so one that was typed into another window a moment ago does not count."""

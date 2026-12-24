@@ -6,9 +6,12 @@ import hashlib
 import json
 from collections.abc import Callable, Mapping
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, get_args
 
 import pytest
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
 from requests import ConnectionError as NoNet
 
 from night_editor import access, film
@@ -20,7 +23,7 @@ from night_editor.proof import Moving, Proof
 from night_editor.server import Category
 from night_editor.youtube import CATEGORIES, UPLOAD, NoAnswer, Reply, VideoText, YouTubeError
 from tests.conftest import Office
-from tests.fakes import NEW, box, mp4, nobody_leaves
+from tests.fakes import NEW, box, mp4, nobody_leaves, track
 
 TEXT = VideoText("A new film", "With a line.\n\nhttps://example.com", ("vr", "sword"))  # not in YouTube's order
 
@@ -37,10 +40,11 @@ def test_a_yes_uploads_what_was_shown_and_it_is_private(office: Office, file: Pa
     done = office.editor.upload(str(file), TEXT, "why", nobody_leaves)
 
     proof = office.desk.asked[0]
-    assert proof.moving == Moving(str(file), 1080, 1920, 37)
+    digest = hashlib.sha256(file.read_bytes()).hexdigest()
+    assert proof.moving == Moving(str(file), digest, 1080, 1920, 37)
     assert proof.video
     assert proof.video.about == "1080 \u00d7 1920, 0:37 long, 0.0 MB"
-    assert proof.video.settings == "Gaming \u00b7 spoken language de \u00b7 not made for kids"
+    assert proof.video.settings == "Gaming \u00b7 spoken language de, words in en \u00b7 not made for kids"
     assert "private" in proof.target
     ((data, body),) = office.site.uploads
     assert data == file.read_bytes()
@@ -177,8 +181,10 @@ def test_where_it_was_filmed_is_noticed(office: Office, tmp_path: Path) -> None:
         b"PK\x03\x04" + bytes(99),
         mp4()[:-5],
         mp4()[:200],
-        mp4(kind=b"soun"),
         mp4((0, 0)),
+        mp4((9000, 100)),
+        box(b"free", b"G" * 188 * 9) + mp4(),
+        box(b"ftyp", b"G" * 1880) + mp4()[16:],
         box(b"ftyp") + box(b"mdat"),
         box(b"ftyp") + bytes(4) + b"free",
         box(b"ftyp") + box(b"moov") + box(b"mdat"),
@@ -186,8 +192,46 @@ def test_where_it_was_filmed_is_noticed(office: Office, tmp_path: Path) -> None:
 )
 def test_what_is_no_video_never_leaves(tmp_path: Path, raw: bytes) -> None:
     (tmp_path / "x.mp4").write_bytes(raw)
-    with pytest.raises(FileError, match="not a whole MP4 or MOV"):
+    with pytest.raises(FileError, match=r"not a whole MP4 or MOV|there are 0"):
         look_at(str(tmp_path / "x.mp4"))
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [mp4(tracks=track((320, 180), 5) + track((640, 360), 9)), mp4(kind=b"soun"), mp4() + box(b"moof")],
+)
+def test_there_is_one_film_in_one_piece(tmp_path: Path, raw: bytes) -> None:
+    (tmp_path / "x.mp4").write_bytes(raw)
+    with pytest.raises(FileError, match=r"one film|fragmented"):
+        look_at(str(tmp_path / "x.mp4"))
+
+
+def test_a_file_cannot_make_itself_shorter_or_larger_than_its_film(tmp_path: Path) -> None:
+    (tmp_path / "x.mp4").write_bytes(mp4(tracks=track((320, 180), 20, says=(3840, 2160)), says_seconds=3))
+    seen = look_at(str(tmp_path / "x.mp4"))
+    assert (seen.width, seen.height, seen.seconds) == (320, 180, 20)
+
+
+def test_a_space_more_is_the_same_upload(office: Office, file: Path) -> None:
+    for i in range(1, 4):
+        text = VideoText(f"A{' ' * i}film", f"One.{' ' * i}\nTwo.", ("vr",))
+        with pytest.raises(Refused):
+            office.editor.upload(str(file), text, "why", nobody_leaves)
+    assert len(office.desk.asked) == 1
+
+
+def test_who_leaves_during_an_upload_has_not_made_a_change(office: Office, file: Path) -> None:
+    class Gone(BaseException): ...
+
+    def left() -> None:
+        if "writing" in office.events:
+            raise Gone
+
+    office.desk.answer = Answer.YES
+    with pytest.raises(Gone):
+        office.editor.upload(str(file), TEXT, "why", left)
+    assert office.events[-1] == "not written"
+    assert office.ledger.made_today() == 0
 
 
 def test_only_endings_that_play(tmp_path: Path) -> None:
@@ -214,6 +258,7 @@ PLACE = UPLOAD + "videos?uploadType=resumable&upload_id=abc"
 class Answered:
     def __init__(self, status: int, headers: Mapping[str, str] | None = None, body: Any = None) -> None:
         self.status_code, self.headers, self._body = status, dict(headers or {}), body
+        self.ok = status < 400
 
     def json(self) -> Any:
         if self._body is None:
@@ -229,6 +274,9 @@ class Line:
         self.asked: list[tuple[str, str]] = []
         self.trouble: Callable[[int, bytes], Answered | None] = lambda _, __: None
         self.pieces = 0
+        self.first = 200
+        self.now: int | None = None  # what it says from now on; 0: signed out
+        self.slow = 0  # so often it has everything and is not done yet
 
     def request(self, method: str, url: str, **more: Any) -> Answered:
         assert more["allow_redirects"] is False
@@ -236,7 +284,11 @@ class Line:
         self.asked.append((method, headers.get("Content-Range", "")))
         if method == "POST":
             self.size = int(headers["X-Upload-Content-Length"])
-            return Answered(200, {"Location": self.place})
+            return Answered(self.first, {"Location": self.place})
+        if self.now is not None:
+            if not self.now:
+                raise YouTubeError("not signed in")
+            return Answered(self.now)
         assert url == self.place
         if not more["data"] and headers["Content-Range"].startswith("bytes */"):
             return self._state()
@@ -250,6 +302,9 @@ class Line:
 
     def _state(self) -> Answered:
         if len(self.got) == self.size:
+            if self.slow:
+                self.slow -= 1
+                return Answered(308, {"Range": f"bytes=0-{self.size - 1}"})
             return Answered(200, body={"id": NEW})
         return Answered(308, {"Range": f"bytes=0-{len(self.got) - 1}"} if self.got else {})
 
@@ -312,6 +367,77 @@ def test_a_line_that_breaks_at_the_very_end_leaves_it_open(line: Line, file: Pat
     line.trouble = breaks
     with pytest.raises(NoAnswer):
         send(seen)
+
+
+# What a review broke (2026-12-24, 0.2.0): the video was there, and the log said "not written".
+@pytest.mark.parametrize("status", [401, 403, 404, 410, 429, None])
+def test_a_refusal_after_a_lost_end_is_no_sure_no(line: Line, file: Path, status: int | None) -> None:
+    seen = look_at(str(file))
+
+    def breaks(_: int, data: bytes) -> None:
+        if len(line.got) + len(data) == seen.size:
+            line.got += data
+            line.now = status if status else 0
+            raise NoNet
+
+    line.trouble = breaks
+    with pytest.raises(NoAnswer):
+        send(seen)
+
+
+@settings(max_examples=400, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@given(
+    what=st.lists(st.sampled_from(["ok", "lost before", "lost after", "503", "503 after", "401", "part"]), max_size=14),
+    arrived=st.integers(0, 256),
+)
+def test_however_the_line_breaks_a_sure_no_is_one(
+    line: Line, file: Path, monkeypatch: pytest.MonkeyPatch, what: list[str], arrived: int
+) -> None:
+    """Whatever happens in whatever order: said to be there, it is there whole. Said not to be there, it is not."""
+    events = iter(what)
+    calm = Line()
+
+    def request(method: str, url: str, **more: Any) -> Answered:
+        event = next(events, "ok") if method == "PUT" else "ok"
+        if event == "lost before":
+            raise NoNet
+        if event in {"503", "401"}:
+            return Answered(int(event))
+        if event == "part" and more["data"]:
+            calm.got += more["data"][:arrived]
+            return calm._state()
+        said = calm.request(method, url, **more)
+        if event == "lost after":
+            raise NoNet
+        return Answered(503) if event == "503 after" else said
+
+    monkeypatch.setattr(access.Session, "_open", lambda _: SimpleNamespace(request=request))
+    seen = look_at(str(file))
+    try:
+        said = send(seen)
+    except NoAnswer:
+        return
+    except YouTubeError:
+        assert len(calm.got) < seen.size
+        return
+    if said.status == 200:
+        assert calm.got == file.read_bytes()
+    else:
+        assert len(calm.got) < seen.size
+
+
+def test_an_end_that_arrived_is_only_asked_for_again(line: Line, file: Path) -> None:
+    seen = look_at(str(file))
+    line.slow = 2
+    assert send(seen) == Reply(200, {"id": NEW})
+    assert line.got == file.read_bytes()
+
+
+def test_trouble_before_the_first_piece_is_a_sure_no(line: Line, file: Path) -> None:
+    line.first = 503
+    with pytest.raises(YouTubeError, match="nothing was sent") as said:
+        send(look_at(str(file)))
+    assert not isinstance(said.value, NoAnswer)
 
 
 @pytest.mark.parametrize("change", ["other", "longer", "shorter"])

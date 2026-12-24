@@ -19,6 +19,7 @@ FILE_MOST: Final = 50 * 1024 * 1024
 PIXELS_MOST: Final = 50_000_000  # a small file can unfold into gigabytes
 LONG, SHORT = 3840, 2160  # the largest YouTube keeps
 LEAST: Final = 640  # it asks for as much
+_SCANS_MOST: Final = 100  # a camera draws a JPEG in one to ten; each costs time, and hardly any room in the file
 _QUALITY: Final = 92
 _WIDE: Final = 16 / 9
 _CLOSE: Final = 0.02
@@ -54,9 +55,10 @@ def read(file: str) -> bytes:
     return raw
 
 
-def drawn_anew(raw: bytes, *, short: bool, least: int = LEAST) -> Shot:
-    """The picture in a file, upright, in plain colours, and no larger than YouTube keeps it. Of a Short's picture
-    YouTube shows only the middle, so that is all we take: nobody should say yes to what will not be seen."""
+def unfolded(raw: bytes, least: int = LEAST) -> Image.Image:
+    """The picture in a file, upright and in plain colours. The part that takes long, whatever it is for."""
+    if raw.count(b"\xff\xda") > _SCANS_MOST:
+        raise PictureError("the picture is drawn in too many layers")
     try:
         with Image.open(BytesIO(raw), formats=KINDS) as image:
             if image.width * image.height > PIXELS_MOST:
@@ -70,6 +72,12 @@ def drawn_anew(raw: bytes, *, short: bool, least: int = LEAST) -> Shot:
         )
     plain = Image.new("RGB", upright.size)
     plain.paste(upright, mask=upright.getchannel("A"))
+    return plain
+
+
+def drawn_anew(plain: Image.Image, *, short: bool) -> Shot:
+    """As it is shown and sent: no larger than YouTube keeps it. Of a Short's picture YouTube shows only the middle, so
+    that is all we take: nobody should say yes to what will not be seen."""
     remark = ""
     if abs(plain.width / plain.height / (1 / _WIDE if short else _WIDE) - 1) > _CLOSE:
         remark = (
@@ -79,10 +87,11 @@ def drawn_anew(raw: bytes, *, short: bool, least: int = LEAST) -> Shot:
         )
         if short:
             plain = ImageOps.fit(plain, _middle(*plain.size))
-    plain.thumbnail((SHORT, LONG) if plain.height > plain.width else (LONG, SHORT), Image.Resampling.LANCZOS)
+    kept = plain.copy()
+    kept.thumbnail((SHORT, LONG) if kept.height > kept.width else (LONG, SHORT), Image.Resampling.LANCZOS)
     out = BytesIO()
-    plain.save(out, "JPEG", quality=_QUALITY)
-    return Shot(out.getvalue(), plain.width, plain.height, remark)
+    kept.save(out, "JPEG", quality=_QUALITY)
+    return Shot(out.getvalue(), kept.width, kept.height, remark)
 
 
 def _middle(width: int, height: int) -> tuple[int, int]:

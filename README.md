@@ -39,9 +39,9 @@ What is easy to get wrong with YouTube in particular:
 | **New and missing links are called out** | So are names with look-alike letters, and hidden characters are written out: `⟨U+200B⟩` |
 | **"Yes" has to be earned** | It wakes up only when every change has been on your screen. Enter, Escape and silence mean No |
 | **What you saw is what is sent** | If the video changed while you were reading, nothing is written |
-| **Nothing gets lost** | All fields are sent back whole, the result is read back and compared, and every change can be undone |
+| **Nothing gets lost** | All fields are sent back whole, the result is read back and compared, and every change but an upload can be undone |
 | **A no stays a no** | The same words are not asked again that day, and the questions of a day have a limit |
-| **It cannot delete** | Every request goes through one list of allowed calls. There is no delete on it |
+| **It cannot delete** | Every request with your permission goes through one list of allowed calls. There is no delete on it |
 | **It keeps a log** | Of every question and answer. Each line carries the hash of the one before, and if the log is broken, nothing more is changed |
 | **It never sees your password** | You sign in at Google. Permissions stay in your system's own store, and no tool can show them |
 

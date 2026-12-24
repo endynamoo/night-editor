@@ -45,6 +45,26 @@ def box(name: bytes, *inside: bytes) -> bytes:
     return struct.pack(">I4s", len(body) + 8, name) + body
 
 
+def track(
+    size: tuple[int, int],
+    seconds: int,
+    *,
+    turned: bool = False,
+    kind: bytes = b"vide",
+    says: tuple[int, int] | None = None,
+) -> bytes:
+    matrix = (0, 65536, 0, -65536, 0, 0, 0, 0, 1 << 30) if turned else (65536, 0, 0, 0, 65536, 0, 0, 0, 1 << 30)
+    wide, high = says or size
+    tkhd = bytes(40) + struct.pack(">9i", *matrix) + struct.pack(">II", wide << 16, high << 16)
+    entry = box(b"mp4v", bytes(24) + struct.pack(">HH", *size) + bytes(50))
+    stbl = box(
+        b"stbl", box(b"stsd", struct.pack(">II", 0, 1), entry), box(b"stts", struct.pack(">4I", 0, 1, seconds, 1000))
+    )
+    clock = bytes(12) + struct.pack(">II", 1000, seconds * 1000) + bytes(4)
+    mdia = box(b"mdia", box(b"mdhd", clock), box(b"hdlr", bytes(8) + kind + bytes(12)), box(b"minf", stbl))
+    return box(b"trak", box(b"tkhd", tkhd), mdia)
+
+
 def mp4(
     size: tuple[int, int] = (1920, 1080),
     seconds: int = 37,
@@ -52,27 +72,50 @@ def mp4(
     turned: bool = False,
     more: bytes = b"",
     kind: bytes = b"vide",
+    tracks: bytes = b"",
+    says_seconds: int | None = None,
 ) -> bytes:
     """The smallest file that is an MP4: no picture in it plays, but everything a reader asks for is there."""
-    matrix = (0, 65536, 0, -65536, 0, 0, 0, 0, 1 << 30) if turned else (65536, 0, 0, 0, 65536, 0, 0, 0, 1 << 30)
-    tkhd = bytes(40) + struct.pack(">9i", *matrix) + struct.pack(">II", size[0] << 16, size[1] << 16)
-    track = box(b"trak", box(b"tkhd", tkhd), box(b"mdia", box(b"hdlr", bytes(8) + kind + bytes(12))))
-    mvhd = bytes(12) + struct.pack(">II", 1000, seconds * 1000) + bytes(80)
-    moov = box(b"moov", box(b"mvhd", mvhd), track, box(b"udta", more))
+    clock = struct.pack(">II", 1000, (seconds if says_seconds is None else says_seconds) * 1000)
+    mvhd = bytes(12) + clock + bytes(80)
+    film = tracks or track(size, seconds, turned=turned, kind=kind)
+    moov = box(b"moov", box(b"mvhd", mvhd), film, box(b"udta", more))
     return box(b"ftyp", b"isom" + bytes(4)) + moov + box(b"mdat", b"the pictures" * 100)
 
 
-def real_film(path: Path, colours: tuple[str, ...] = ("navy", "orange"), size: tuple[int, int] = (320, 180)) -> Path:
-    """A film that plays: one second of each colour."""
+def real_film(
+    path: Path,
+    colours: tuple[str, ...] = ("navy", "orange"),
+    size: tuple[int, int] = (320, 180),
+    stands: tuple[int, ...] = (),
+) -> Path:
+    """A film that plays: one second of each colour, or with `stands` one picture of each for so many seconds."""
     with av.open(str(path), "w") as film:
         stream = film.add_stream("mpeg4", rate=30)
         how = stream.codec_context
         how.width, how.height, how.pix_fmt = *size, "yuv420p"
-        for colour in colours:
-            for _ in range(30):
-                film.mux(stream.encode(av.VideoFrame.from_image(Image.new("RGB", size, colour))))
+        at = 0
+        for i, colour in enumerate(colours):
+            for n in range(1 if stands else 30):
+                frame = av.VideoFrame.from_image(Image.new("RGB", size, colour))
+                frame.pts = at + n
+                film.mux(stream.encode(frame))
+            at += 30 * (stands[i] if stands else 1)
         film.mux(stream.encode())
     return path
+
+
+def with_a_cover(film: Path, colour: str) -> Path:
+    """The same film with a cover picture in front of everything else in its `moov`."""
+    raw = film.read_bytes()
+    where = raw.index(b"moov") - 4
+    (long,) = struct.unpack_from(">I", raw, where)
+    data = box(b"data", struct.pack(">II", 13, 0), jpeg(colour, (320, 180)))
+    mdir = box(b"hdlr", bytes(8) + b"mdirappl" + bytes(9))
+    meta = box(b"udta", box(b"meta", bytes(4), mdir, box(b"ilst", box(b"covr", data))))
+    moov = box(b"moov", meta, raw[where + 8 : where + long])
+    film.write_bytes(raw[:where] + moov + raw[where + long :])
+    return film
 
 
 def jpeg(colour: str, size: tuple[int, int] = (1280, 720)) -> bytes:

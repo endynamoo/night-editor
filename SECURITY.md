@@ -6,7 +6,8 @@
    or an answer that does not fit is a no.
 2. **What was shown is what is sent.** The window and the request are made from the same object, and a change that could not be shown is refused.
    Hidden characters we know of and long gaps are written out. "Yes" does not work before every change was on the screen, whole.
-3. **Only your channel, and never a deletion.** All requests go through one list (`_READS`, `_READS_WITH_WRITE`, `_WRITES` in `youtube.py`).
+3. **Only your channel, and never a deletion.** Every request that carries your permission goes through one list (`_READS`, `_READS_WITH_WRITE`, `_WRITES` in
+   `youtube.py`). Pictures of your videos are fetched without it, and only from the place where YouTube shows them.
 4. **No permission leaves the server.** Not in a tool's answer, not in an error, not in the log. After `night-editor logout` a running server cannot use
    it any more either.
 5. **No setting turns the question off.** The settings file knows two numbers, and refuses to start with anything else in it.
@@ -14,9 +15,10 @@
    explained. With other words they can be, and so the questions of a day have a limit.
 
 7. **Nothing goes public by the way.** An upload is private in any case. Who may see a video is a question of its own, and it says so in red.
-8. **The file you saw is the file that is sent.** A video's fingerprint is taken before the question and compared before its last piece leaves. Without that
-   piece there is no video. Of a picture not the file is sent, but what was drawn anew from it: no place, no name, nothing behind the last pixel.
-9. **Only pictures and videos leave this computer**, from files of this computer, looked at inside and not only by their name.
+8. **The file that is asked about is the file that is sent.** A video's fingerprint is taken before the question, compared before the preview begins, and
+   compared again before the last piece leaves. Without that piece there is no video. Of a picture not the file is sent, but what was drawn anew from it: no place, no name, nothing behind the last pixel.
+9. **Only pictures and videos leave this computer.** Files are looked at inside and not only by their name, and a path that names another computer is refused.
+   (A drive you have connected yourself is one of yours.)
 
 If you find a way round one of these, please report it.
 
@@ -38,12 +40,15 @@ If you find a way round one of these, please report it.
 - **Against letters that look alike.** A Cyrillic "а" in a word is coloured like any change, but only in a link's name does it raise an alarm.
 - **Against every link.** Most new web addresses, e-mail addresses and @names are called out. The alarm is for names with other than Latin letters, names in
   code or in numbers, and an @ in front of the real one. `youtube.com.evil.example` is called out like any new link, without an alarm. Hashtags are not.
-- **For everything after an undo.** It brings back title, description, tags, picture, category and visibility. A spoken language that YouTube had to be told
+- **For everything after an undo.** It brings back title, description, tags, picture, category and visibility, a schedule only while its time has not passed. A spoken language that YouTube had to be told
   stays. A picture that YouTube had picked comes back as one of your own, in the size YouTube shows. What was public may have been seen.
-- **For what a video says of itself.** A video file is sent as it is, with all that its maker wrote into it. If it says where it was filmed, the window
-  tells you; YouTube gets it all the same.
-- **For the preview.** It has no sound and shows one file: that is what "Play" is for. The program that draws it is a separate one without a permission or an
-  answer to give, but it runs as you, and reading videos takes a lot of code. Do not let your AI upload files from people you do not trust.
+- **For what a video says of itself.** A video file is sent as it is, with all that its maker wrote into it. The window tells you
+  if it says where it was filmed in one of the usual ways. There are others, and YouTube gets all of it.
+- **For the preview.** It is small and has no sound: that is what "Play" is for. A file made for it might play differently here and at YouTube; we refuse files
+  with a second film or another format in front, and draw what stands on the screen at each moment. An upload is private, so look at it there before you
+  publish it. The program that draws is a separate one without a permission or an answer to give, but it runs as you, and pictures are even read by the
+  server itself. Do not let your AI use files from people you do not trust.
+- **For small things in a large picture.** The window shows a picture smaller than it is.
 - **Against a tired yes.** It can make you look. It cannot make you read.
 
 ## Moving the line
@@ -95,8 +100,13 @@ The first version was reviewed twice before it was published, both times by an A
 - The second attacked those fixes and looked for more. It found no way to change a video without a "Yes", and none to a permission. But text could still be
   hidden, an alarm could carry the attacker's own words, one call could hold up all sessions, and a change could be logged as not made although it was.
 
-The fixes of the second round were looked at once more, which brought up four small things. What was found is closed, but for the emoji mark named above, and the
-attacks are tests now (`grep -rn "review" tests`).
+The fixes of the second round were looked at once more, which brought up four small things.
+
+Version 0.2.0 (pictures, uploads, visibility, categories) had a review of its own. Again there was no way to change anything without a "Yes", to go public
+without the red line, or to a permission. But a video made for it could show one film in the window and be another, an upload could be logged as not made
+although the video was there, and a "No" could be asked again with a space more.
+
+What was found is closed, but for the emoji mark named above, and the attacks are tests now (`grep -rn "review" tests`).
 
 ## Reporting
 

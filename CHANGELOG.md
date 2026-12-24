@@ -1,12 +1,13 @@
 # Changelog
 
-## 0.2.0 (not released)
+## 0.2.0 (2026-12-24)
 
 - **Pictures:** `thumbnail_set`, with the old and the new one side by side.
 - **Uploads:** `video_upload`, private in any case. The video moves in the window, with a bar to jump.
 - **Visibility:** `video_visibility`, now or at a time.
 - **Categories:** `video_category`, for many videos in one question.
 - `undo` knows all of these but the upload.
+- Reviewed before publishing; what was found is closed, and the attacks are tests.
 
 ## 0.1.1 (2026-12-24)
 

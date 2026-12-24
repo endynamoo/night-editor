@@ -8,28 +8,47 @@ import subprocess
 import sys
 import threading
 import tkinter as tk
+from collections.abc import Callable
 from contextlib import suppress
+from tkinter import font as tkfont
 from typing import Final
 
 from night_editor.look import Edition
 from night_editor.projector import HEAD, PICTURES
+from night_editor.proof import Moving
 
-BAR: Final = 14
 _AHEAD: Final = 3  # pictures drawn before they are needed
+PATIENCE_MS: Final = 15_000  # until the first picture; a large file is read once before
+NOTHING: Final = "Cannot be shown. Use Play"
 
 
 class Screen(tk.Frame):
-    def __init__(self, parent: tk.Misc, look: Edition, file: str, size: tuple[int, int], seconds: float) -> None:
+    """`settled`: a picture was there, or it says that none can be. Until then nobody has seen what it is about."""
+
+    def __init__(
+        self,
+        parent: tk.Misc,
+        look: Edition,
+        font: tkfont.Font,
+        film: Moving,
+        size: tuple[int, int],
+        least: int,
+        tell: Callable[[], object],
+    ) -> None:
         super().__init__(parent, bg=look.sheet)
-        self._look, self._size, self._seconds = look, size, max(seconds, 0.1)
+        self._look, self._font, self._tell = look, font, tell
+        self._size, self._wide, self._seconds = size, max(size[0], least), max(film.seconds, 0.1)
+        self._high = max(14, font.metrics("linespace"))
         self.drawn = 0
-        self.stands = False
+        self.stands = self.settled = False
         self._number, self._at = 0, 0.0
         self.picture = tk.PhotoImage(master=self, width=size[0], height=size[1])
         self.face = tk.Label(self, image=self.picture, bg=look.rule, borderwidth=0, cursor="hand2")
-        self.face.pack()
-        self.bar = tk.Canvas(self, width=size[0], height=BAR, bg=look.sheet, highlightthickness=0, cursor="hand2")
-        self.bar.pack()
+        self.face.pack(anchor="w")
+        self.bar = tk.Canvas(
+            self, width=self._wide, height=self._high, bg=look.sheet, highlightthickness=0, cursor="hand2"
+        )
+        self.bar.pack(anchor="w")
         self.face.bind("<Button-1>", lambda _: self.stop_or_go())
         self.bar.bind("<Button-1>", self._jump)
         self.bar.bind("<B1-Motion>", self._jump)
@@ -41,9 +60,10 @@ class Screen(tk.Frame):
             stderr=subprocess.DEVNULL,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
-        self._say(json.dumps({"file": file, "width": size[0], "height": size[1]}))
+        self._say(json.dumps({"file": film.file, "sha256": film.sha256, "width": size[0], "height": size[1]}))
         threading.Thread(target=self._fetch, daemon=True).start()
         self._next = self.after(0, self._show)
+        self._patience = self.after(PATIENCE_MS, self._give_up)
 
     def _say(self, line: str) -> None:
         if (ear := self._projector.stdin) is not None:
@@ -63,21 +83,38 @@ class Screen(tk.Frame):
         self._next = self.after(1000 // PICTURES, self._show)
         if self.stands and self.drawn:
             return
+        if self.drawn:
+            self.after_cancel(self._patience)
         try:
             while (got := self._ready.get_nowait()) and got[0] != self._number:
                 pass  # from before the jump
         except queue.Empty:
             return
         if got is None:
-            self.after_cancel(self._next)
+            self._give_up()
             return
         _, self._at, points = got
         self.picture.configure(data=b"P6 %d %d 255\n" % self._size + points, format="PPM")
         self.drawn += 1
         self._draw_bar()
+        self._settle()
+
+    def _settle(self) -> None:
+        if not self.settled:
+            self.settled = True
+            self._tell()
+
+    def _give_up(self) -> None:
+        """After the first picture this is only the end of the projector, and what stands there stays."""
+        self.after_cancel(self._next)
+        if not self.settled:
+            self._projector.kill()
+            self.bar.delete("all")
+            self.bar.create_text(0, 0, anchor="nw", text=NOTHING, font=self._font, fill=self._look.lamp)
+            self._settle()
 
     def _draw_bar(self) -> None:
-        wide, middle = self._size[0], BAR // 2
+        wide, middle = self._wide, self._high // 2
         self.bar.delete("all")
         self.bar.create_line(0, middle, wide, middle, width=4, fill=self._look.rule)
         self.bar.create_line(
@@ -88,7 +125,7 @@ class Screen(tk.Frame):
         self.stands = not self.stands
 
     def _jump(self, event: tk.Event[tk.Canvas]) -> None:
-        self.jump(self._seconds * min(1, max(0, event.x / self._size[0])))
+        self.jump(self._seconds * min(1, max(0, event.x / self._wide)))
 
     def jump(self, to: float) -> None:
         self._number += 1
@@ -97,6 +134,7 @@ class Screen(tk.Frame):
 
     def destroy(self) -> None:
         self.after_cancel(self._next)
+        self.after_cancel(self._patience)
         self._projector.kill()
         self._projector.wait()
         super().destroy()

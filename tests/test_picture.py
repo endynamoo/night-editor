@@ -16,7 +16,7 @@ from night_editor import access, picture
 from night_editor.desk import Answer
 from night_editor.editor import Refused
 from night_editor.files import FileError
-from night_editor.picture import PictureError, drawn_anew, read
+from night_editor.picture import PictureError, drawn_anew, read, unfolded
 from night_editor.proof import Proof
 from night_editor.youtube import NoAnswer, Reply, YouTubeError
 from tests.conftest import Office
@@ -139,7 +139,7 @@ def test_nothing_but_the_picture_goes_along(tmp_path: Path) -> None:
     exif.get_ifd(0x8825)[1] = "N"
     image.save(path, exif=exif, comment=b"a secret comment")
     path.write_bytes(path.read_bytes() + b"PK a whole archive")
-    sent = drawn_anew(read(str(path)), short=False).data
+    sent = drawn_anew(unfolded(read(str(path))), short=False).data
     for secret in (b"Somebody", b"secret", b"PK a whole", b"Exif"):
         assert secret in path.read_bytes()
         assert secret not in sent
@@ -150,7 +150,7 @@ def test_a_photo_taken_sideways_stands_upright(tmp_path: Path) -> None:
     exif = Image.Exif()
     exif[0x0112] = 6
     Image.new("RGB", (1280, 720), "orange").save(path, exif=exif)
-    shot = drawn_anew(read(str(path)), short=True)
+    shot = drawn_anew(unfolded(read(str(path))), short=True)
     assert (shot.width, shot.height, shot.remark) == (720, 1280, "")
 
 
@@ -168,7 +168,7 @@ def test_a_photo_taken_sideways_stands_upright(tmp_path: Path) -> None:
     ],
 )
 def test_sizes(size: tuple[int, int], short: bool, becomes: tuple[int, int], remark: str) -> None:
-    shot = drawn_anew(jpeg("orange", size), short=short)
+    shot = drawn_anew(unfolded(jpeg("orange", size)), short=short)
     assert abs(shot.width - becomes[0]) <= 1
     assert shot.height == becomes[1]
     assert remark in shot.remark
@@ -225,15 +225,15 @@ def test_the_old_picture_does_not_come_out_of_a_cache(office: Office, file: Path
 @pytest.mark.parametrize("raw", [b"", b"client_secret", b"%PDF-1.7", b"GIF89a" + b"\0" * 90, jpeg("red")[:200]])
 def test_what_is_no_picture_never_leaves(raw: bytes) -> None:
     with pytest.raises(PictureError, match="not a PNG, JPEG or WebP"):
-        drawn_anew(raw, short=False)
+        unfolded(raw)
 
 
 def test_pictures_that_are_too_small_or_unfold_into_too_much(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(PictureError, match="only 320"):
-        drawn_anew(jpeg("red", (320, 180)), short=False)
+        unfolded(jpeg("red", (320, 180)))
     monkeypatch.setattr(picture, "PIXELS_MOST", 1000)
     with pytest.raises(PictureError, match="more than 1,000 pixels"):
-        drawn_anew(jpeg("red"), short=False)
+        unfolded(jpeg("red"))
 
 
 @pytest.mark.parametrize(
@@ -255,6 +255,28 @@ def test_another_computer_is_not_even_asked(monkeypatch: pytest.MonkeyPatch, pat
     monkeypatch.setattr(Path, "is_file", lambda _: pytest.fail("touched"))
     with pytest.raises(FileError, match="whole path"):
         read(path)
+
+
+def test_a_picture_in_hundreds_of_layers_is_not_even_opened(office: Office, tmp_path: Path) -> None:
+    raw = jpeg("red")
+    scan = raw[raw.index(b"\xff\xda") : -2]
+    (tmp_path / "x.jpg").write_bytes(raw[:-2] + scan * 400 + raw[-2:])
+    with pytest.raises(PictureError, match="too many layers"):
+        set_it(office, tmp_path / "x.jpg")
+
+
+def test_a_slow_picture_does_not_hold_up_the_others(
+    office: Office, file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """While it is unfolded, another session has its turn."""
+
+    def slow(raw: bytes, least: int = 1) -> Image.Image:
+        with office.editor._alone(nobody_leaves):
+            return unfolded(raw, least)
+
+    monkeypatch.setattr("night_editor.editor.unfolded", slow)
+    with pytest.raises(Refused, match="said no"):
+        set_it(office, file)
 
 
 def test_files_that_are_not_there_or_too_large(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

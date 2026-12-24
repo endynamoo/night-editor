@@ -24,7 +24,7 @@ from night_editor.errors import NightEditorError
 from night_editor.files import FileError
 from night_editor.film import Film, look_at
 from night_editor.ledger import Ledger
-from night_editor.picture import PictureError, Shot, drawn_anew, read
+from night_editor.picture import PictureError, Shot, drawn_anew, read, unfolded
 from night_editor.proof import Change, Moving, NewVideo, Picture, Proof
 from night_editor.text import hidden_characters
 from night_editor.youtube import CATEGORIES, DESCRIPTION_MOST, NoAnswer, Video, VideoText, YouTube, YouTubeError
@@ -78,6 +78,7 @@ class _Plan:
     write: Callable[[], str]  # gives back the video's id
     is_done: Callable[[Video], bool]
     old_picture: bytes | None = None
+    was_left: Callable[[], bool] = lambda: False  # somebody stopped waiting before anything could be there
 
 
 def _closest(line: str, text: str) -> str:
@@ -150,11 +151,18 @@ def _seen_by(privacy: str, at: str) -> str:
             return "private: only you can see it"
         case "unlisted":
             return "unlisted: whoever has the link can see it"
-    return "public: everyone can see it"
+        case "public":
+            return "public: everyone can see it"
+    return privacy or "unknown"
 
 
 def _same_time(one: str, other: str) -> bool:
     return one == other or bool(one and other and datetime.fromisoformat(one) == datetime.fromisoformat(other))
+
+
+def _has_passed(at: str) -> bool:
+    """YouTube takes a time that has passed for "now"."""
+    return bool(at) and datetime.fromisoformat(at) < datetime.now(UTC) + timedelta(minutes=1)
 
 
 def _planned(at: str) -> str:
@@ -175,14 +183,15 @@ def _in_category(video: Video, text: VideoText) -> str:
 
 
 def _moving(film: Film) -> Moving:
-    return Moving(str(film.path), film.width, film.height, film.seconds)
+    return Moving(str(film.path), film.sha256, film.width, film.height, film.seconds)
 
 
 def upload_proof(film: Film, text: VideoText, reason: str, *, for_kids: bool) -> Proof:
     category = text.kept.get("categoryId", "")
+    written = text.kept.get("defaultLanguage", text.spoken)
     settings = (
         CATEGORIES.get(category, f"category {category}"),
-        f"spoken language {text.spoken}",
+        f"language {text.spoken}" if written == text.spoken else f"spoken language {text.spoken}, words in {written}",
         "made for kids" if for_kids else "not made for kids",
     )
     return Proof(
@@ -314,22 +323,25 @@ class Editor:
                 return self._categories("undo", cutting.before["categories"], question, reason, check)
             video = self.youtube.video(cutting.video_id)
             if "visibility" in cutting.before:
-                return self._visibility("undo", video, cutting.before["visibility"], "", question, reason, check)
+                at = cutting.before.get("public from", "")
+                at = "" if at and _has_passed(at) else at
+                return self._visibility("undo", video, cutting.before["visibility"], at, question, reason, check)
             if "thumbnail" in cutting.before:
                 if (old := self.archive.picture(cutting)) is None:
                     raise Refused(f"the picture from before change {cutting.id} is not in the archive any more")
-                shot = drawn_anew(old, short=video.short, least=1)
+                shot = drawn_anew(unfolded(old, least=1), short=video.short)
                 return self._picture("undo", video, shot, "the archive, as YouTube showed it", question, reason, check)
             new = video.text.with_words_of(VideoText.from_snippet(cutting.before))
             return self._change("undo", video, new, question, reason, check)
 
     def set_picture(self, video_id: str, file: str, reason: str, check: Callable[[], None]) -> Done:
         self._may_write()
-        raw = read(file)
-        with self._turn(check):
-            video = self.youtube.video(video_id)
-            shot = drawn_anew(raw, short=video.short)
-            return self._picture("thumbnail_set", video, shot, file, "Change this video's picture?", reason, check)
+        with self._seat():
+            plain = unfolded(read(file))  # before the turn: a picture can be made to take long
+            with self._alone(check):
+                video = self.youtube.video(video_id)
+                shot = drawn_anew(plain, short=video.short)
+                return self._picture("thumbnail_set", video, shot, file, "Change this video's picture?", reason, check)
 
     def upload(
         self,
@@ -343,28 +355,51 @@ class Editor:
     ) -> Done:
         """A new video, private. Who may see it is another question, asked by itself."""
         self._may_write()
-        film = look_at(file)
-        with self._turn(check):
-            newest = self.youtube.videos(1)  # what is the same for all videos of a channel comes from there
-            kept = {"categoryId": "22"} | (dict(newest[0].text.kept) if newest else {})
-            if category is not None:
-                kept["categoryId"] = next(k for k, name in CATEGORIES.items() if name == category)
-            new = replace(text, kept=kept).with_a_spoken_language()
-            if problems := new.problems():
-                raise Refused("YouTube would not take this: " + "; ".join(problems))
-            words = json.dumps([film.sha256, new.to_snippet(), for_kids], sort_keys=True)
-            plan = _Plan(
-                tool="video_upload",
-                video=None,
-                proof=upload_proof(film, new, reason, for_kids=for_kids),
-                wish=hashlib.sha256(words.encode()).hexdigest(),
-                before={},
-                after={"file": str(film.path), "sha256": film.sha256, **new.to_snippet()},
-                is_still=lambda: True,  # the file is looked at while it is sent, up to its last byte
-                write=lambda: self.youtube.upload(film, new, for_kids=for_kids, check=check),
-                is_done=lambda now: now.text.reads_as(new) and now.privacy == "private",
-            )
-            return self._carry_out(plan, check)
+        with self._seat():
+            film = look_at(file, check)
+            with self._alone(check):
+                return self._upload(film, text, reason, check, for_kids=for_kids, category=category)
+
+    def _upload(
+        self,
+        film: Film,
+        text: VideoText,
+        reason: str,
+        check: Callable[[], None],
+        *,
+        for_kids: bool,
+        category: str | None,
+    ) -> Done:
+        newest = self.youtube.videos(1)  # what is the same for all videos of a channel comes from there
+        kept = {"categoryId": "22"} | (dict(newest[0].text.kept) if newest else {})
+        if category is not None:
+            kept["categoryId"] = next(k for k, name in CATEGORIES.items() if name == category)
+        new = replace(text, kept=kept).with_a_spoken_language()
+        if problems := new.problems():
+            raise Refused("YouTube would not take this: " + "; ".join(problems))
+        left = []
+
+        def still_wanted() -> None:
+            try:
+                check()
+            except BaseException:
+                left.append(True)
+                raise
+
+        words = [film.sha256, *map(_plainly, (new.title, new.description, *sorted(new.tags))), for_kids]
+        plan = _Plan(
+            tool="video_upload",
+            video=None,
+            proof=upload_proof(film, new, reason, for_kids=for_kids),
+            wish=hashlib.sha256(json.dumps([words, new.kept], sort_keys=True).encode()).hexdigest(),
+            before={},
+            after={"file": str(film.path), "sha256": film.sha256, **new.to_snippet()},
+            is_still=lambda: True,  # the file is looked at while it is sent, up to its last byte
+            write=lambda: self.youtube.upload(film, new, for_kids=for_kids, check=still_wanted),
+            is_done=lambda now: now.text.reads_as(new) and now.privacy == "private",
+            was_left=lambda: bool(left),
+        )
+        return self._carry_out(plan, check)
 
     def set_visibility(self, video_id: str, privacy: str, at: str, reason: str, check: Callable[[], None]) -> Done:
         self._may_write()
@@ -400,10 +435,13 @@ class Editor:
             video=video,
             proof=proof,
             wish=hashlib.sha256(f"{video.id} visibility {privacy} {at}".encode()).hexdigest(),
-            before={"visibility": video.privacy},
+            before={"visibility": video.privacy} | ({"public from": video.goes_public} if video.goes_public else {}),
             after={"visibility": privacy} | ({"public from": at} if at else {}),
-            is_still=lambda: self._is_still(
-                video, lambda now: now.text == video.text and _same_time(now.goes_public, video.goes_public)
+            is_still=lambda: (
+                not _has_passed(at)
+                and self._is_still(
+                    video, lambda now: now.text == video.text and _same_time(now.goes_public, video.goes_public)
+                )
             ),
             write=lambda: self.youtube.write_visibility(video, privacy, at),
             is_done=lambda now: (
@@ -415,7 +453,7 @@ class Editor:
     def _still(self, video: Video) -> str:
         """Its picture, to recognize it by. Without one the question can be asked as well."""
         try:
-            shot = drawn_anew(self.youtube.picture(video), short=video.short, least=1)
+            shot = drawn_anew(unfolded(self.youtube.picture(video), least=1), short=video.short)
         except (YouTubeError, PictureError):
             return ""
         return base64.b64encode(shot.data).decode()
@@ -483,7 +521,9 @@ class Editor:
             tool=tool,
             video=pairs[0][0],
             proof=proof,
-            wish=hashlib.sha256(json.dumps(["category", {i: wanted[i] for i in ids}]).encode()).hexdigest(),
+            wish=hashlib.sha256(
+                json.dumps(["category", {i: wanted[i] for i in ids}], sort_keys=True).encode()
+            ).hexdigest(),
             before={"categories": {v.id: v.text.kept.get("categoryId", "") for v, _ in pairs}},
             after={"categories": {i: wanted[i] for i in ids}},
             is_still=lambda: [now.text for now in self.youtube.some(ids)] == [v.text for v, _ in pairs],
@@ -496,11 +536,16 @@ class Editor:
     def _turn(self, check: Callable[[], None]) -> Iterator[None]:
         """One change at a time, from the first look to the last, for all sessions of this user. Otherwise many calls at
         once would all pass the checks before any of them has left a trace in the log."""
+        with self._seat(), self._alone(check):
+            yield
+
+    @contextmanager
+    def _seat(self) -> Iterator[None]:
+        """For all that may take a while: each call has a thread, and some have to be left for reading."""
         if not self._seats.acquire(blocking=False):
             raise Refused(f"{WAITING_MOST} changes are waiting already. Send them one after the other")
         try:
-            with self._alone(check):
-                yield
+            yield
         finally:
             self._seats.release()
 
@@ -606,7 +651,8 @@ class Editor:
         if not plan.is_still():
             self.ledger.append("not written", **about, why="changed meanwhile")
             raise Refused(
-                "the video was changed while the question was open, so nothing was written. Read it again first"
+                "the video was changed, or its time has passed, while the question was open. Nothing was written. Read "
+                "it again first"
             )
         return self._write(plan, about)
 
@@ -634,6 +680,10 @@ class Editor:
             lost = error
         except YouTubeError as error:
             self.ledger.append("not written", **about, why=str(error))
+            raise
+        except BaseException:
+            if plan.was_left():
+                self.ledger.append("not written", **about, why="given up")
             raise
         else:
             self.ledger.append("written", **about)

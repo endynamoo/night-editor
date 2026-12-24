@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 import sys
@@ -10,16 +11,18 @@ from pathlib import Path
 
 import pytest
 
+from night_editor.film import look_at
 from night_editor.projector import HEAD
-from tests.fakes import mp4, real_film
+from tests.fakes import mp4, real_film, with_a_cover
 
 
 class Projector:
-    def __init__(self, file: Path, size: tuple[int, int]) -> None:
+    def __init__(self, file: Path, size: tuple[int, int], digest: str = "") -> None:
         self.long = HEAD.size + size[0] * size[1] * 3
         command = [sys.executable, "-I", "-m", "night_editor.projector"]
         self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-        self.say(json.dumps({"file": str(file), "width": size[0], "height": size[1]}))
+        digest = digest or hashlib.sha256(file.read_bytes()).hexdigest()
+        self.say(json.dumps({"file": str(file), "sha256": digest, "width": size[0], "height": size[1]}))
 
     def say(self, line: str) -> None:
         assert self.process.stdin
@@ -79,6 +82,38 @@ def test_what_it_cannot_read_ends_quietly(tmp_path: Path, running: list[Projecto
     running.append(p := Projector(tmp_path / "x.mp4", (160, 90)))
     assert p.picture() is None
     assert p.process.wait(20) in {0, 1}
+
+
+# --- What a review broke (2026-12-24, 0.2.0): the window showed one film, and another would have been uploaded. --------
+
+
+def test_another_file_than_the_one_looked_at_is_not_drawn(tmp_path: Path, running: list[Projector]) -> None:
+    running.append(p := Projector(real_film(tmp_path / "x.mp4"), (160, 90), hashlib.sha256(b"other").hexdigest()))
+    assert p.picture() is None
+
+
+def test_a_cover_is_not_the_film(tmp_path: Path, running: list[Projector]) -> None:
+    film = with_a_cover(real_film(tmp_path / "x.mp4"), "white")
+    running.append(p := Projector(film, (160, 90)))
+    colours = [picture[2] for _ in range(30) if (picture := p.picture())]
+    assert len(colours) == 30
+    assert not any(min(c) > 200 for c in colours)
+    assert colours[0][2] > colours[0][0]
+    assert colours[-3][0] > colours[-3][2]
+
+
+def test_a_picture_that_stands_for_long_is_there_all_the_time(tmp_path: Path, running: list[Projector]) -> None:
+    film = real_film(tmp_path / "x.mp4", ("navy", "orange", "green"), stands=(1, 600, 1))
+    assert 600 <= look_at(str(film)).seconds <= 603
+    running.append(p := Projector(film, (160, 90)))
+    for number, to in enumerate((30, 300, 590), start=1):
+        p.say(f"{number} {to}")
+        while (picture := p.picture()) and picture[0] < number:
+            pass
+        assert picture
+        _, at, (red, green, blue) = picture
+        assert abs(at - to) < 1
+        assert red > green > blue, "the orange one"
 
 
 def test_the_window_itself_never_has_the_code_that_reads_videos() -> None:

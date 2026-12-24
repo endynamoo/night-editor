@@ -272,19 +272,21 @@ class YouTube:
         body: Mapping[str, Any] | bytes | None = None,
         headers: Mapping[str, str] | None = None,
     ) -> Mapping[str, Any]:
+        return self._judged(self._line_for(method, url).send(method, url, params, body, headers or {}))
+
+    def _line_for(self, method: str, url: str) -> Transport:
+        """The permission a request may use, if it is one that may be made at all."""
         if method == "GET" and url in _READS:
-            transport = self._read
-        elif method == "GET" and url in _READS_WITH_WRITE:
+            return self._read
+        if method == "GET" and url in _READS_WITH_WRITE:
             if self._write is None:
                 raise YouTubeError(_COMMENTS_NEED_MORE)
-            transport = self._write
-        elif (method, url) in _WRITES:
+            return self._write
+        if (method, url) in _WRITES:
             if self._write is None:
                 raise YouTubeError("this computer may only read the channel")
-            transport = self._write
-        else:
-            raise YouTubeError(f"{method} of this kind is not something Night Editor does")
-        return self._judged(transport.send(method, url, params, body, headers or {}))
+            return self._write
+        raise YouTubeError(f"{method} of this kind is not something Night Editor does")
 
     @staticmethod
     def _judged(reply: Reply) -> Mapping[str, Any]:
@@ -425,14 +427,13 @@ class YouTube:
 
     def upload(self, film: Film, text: VideoText, *, for_kids: bool, check: Callable[[], None]) -> str:
         """A new video, private in any case, and its id."""
-        if self._write is None:
-            raise YouTubeError("this computer may only read the channel")
+        url = UPLOAD + "videos"
         body = {
             "snippet": text.to_snippet(),
             "status": {"privacyStatus": "private", "selfDeclaredMadeForKids": for_kids},
         }
         params = {"uploadType": "resumable", "part": "snippet,status"}
-        made = self._judged(self._write.upload(UPLOAD + "videos", params, body, film, check))
+        made = self._judged(self._line_for("POST", url).upload(url, params, body, film, check))
         if not (video_id := str(made.get("id", ""))):
             raise NoAnswer("YouTube took the file and did not name the video")
         return video_id

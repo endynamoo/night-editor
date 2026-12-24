@@ -1,3 +1,3 @@
 """Night Editor: an MCP server that works on your video channel and asks you before every change."""
 
-__version__ = "0.1.1"
+__version__ = "0.2.0"
