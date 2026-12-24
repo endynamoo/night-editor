@@ -100,6 +100,8 @@ def tags_length(tags: tuple[str, ...]) -> int:
 
 # What an update of `snippet` writes. YouTube clears what is left out, so all of it is sent back each time.
 _KEPT: Final = ("categoryId", "defaultLanguage", "defaultAudioLanguage")
+# The same for an update of `status`: left out, these fall back to what YouTube likes best.
+_SETTINGS: Final = ("license", "embeddable", "publicStatsViewable")
 
 
 @dataclass(frozen=True, slots=True)
@@ -182,6 +184,8 @@ class Video:
     own_picture: bool = False
     short: bool = False
     pictures: tuple[str, ...] = ()  # where its picture can be seen, the best first
+    goes_public: str = ""  # when, if that is planned
+    settings: Mapping[str, Any] = field(default_factory=dict)
 
     @property
     def url(self) -> str:
@@ -204,6 +208,8 @@ class Video:
             own_picture=bool(item.get("contentDetails", {}).get("hasCustomThumbnail")),
             short=_is_short(item),
             pictures=_pictures(s.get("thumbnails", {})),
+            goes_public=item.get("status", {}).get("publishAt", ""),
+            settings={k: v for k, v in item.get("status", {}).items() if k in _SETTINGS},
         )
 
 
@@ -335,10 +341,14 @@ class YouTube:
 
     def video(self, video_id: str) -> Video:
         """One of the user's own videos."""
-        found = self._videos([video_id])
-        if not found or found[0].channel_id != self._own().id:
+        return self.some([video_id])[0]
+
+    def some(self, ids: list[str]) -> list[Video]:
+        """Several of them, or none if one is not the user's."""
+        found = self._videos(ids)
+        if len(found) != len(ids) or any(v.channel_id != self._own().id for v in found):
             raise YouTubeError("there is no such video on this channel")
-        return found[0]
+        return found
 
     def picture(self, video: Video) -> bytes:
         """The picture a video has now. YouTube names some sizes that are not there, so the first that is.
@@ -399,6 +409,13 @@ class YouTube:
         """Replaces the words of `video`, if it is still the one that was read."""
         headers = {"If-Match": video.etag} if video.etag else {}
         self._call("PUT", DATA + "videos", {"part": "snippet"}, {"id": video.id, "snippet": text.to_snippet()}, headers)
+        return video.id
+
+    def write_visibility(self, video: Video, privacy: str, at: str) -> str:
+        """Who may see it. With `at` it stays private until then and is public from then on."""
+        status = {**video.settings, "privacyStatus": privacy} | ({"publishAt": at} if at else {})
+        headers = {"If-Match": video.etag} if video.etag else {}
+        self._call("PUT", DATA + "videos", {"part": "status"}, {"id": video.id, "status": status}, headers)
         return video.id
 
     def write_picture(self, video: Video, jpeg: bytes) -> str:

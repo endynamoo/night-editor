@@ -14,7 +14,7 @@ from night_editor.cli import DEMO
 from night_editor.look import DAY, NIGHT
 from night_editor.parts import Button
 from night_editor.proof import Change, NewVideo, Picture, Proof
-from night_editor.window import PAD, SLEEP_MS, Window, _lines, _number, _on_screen
+from night_editor.window import PAD, SLEEP_MS, Window, _lines, _number, _on_screen, _watch
 from tests.fakes import jpeg
 
 pytestmark = pytest.mark.window
@@ -367,3 +367,19 @@ def test_play_opens_that_very_file(opened: Callable[[Proof], Window], monkeypatc
     play.press()
     assert played == [FACTS.file]
     assert w.said == "nobody"
+
+
+def test_a_video_to_publish_is_shown_and_can_be_watched(
+    opened: Callable[[Proof], Window], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    played: list[str] = []
+    monkeypatch.setattr("night_editor.window._play", played.append)
+    url = "https://www.youtube.com/watch?v=aaaaaaaaaaa"
+    still = base64.b64encode(jpeg("navy")).decode()
+    w = opened(Proof("Change who can see it?", "T", url, (Change("Visibility", "private", "public"),), still=still))
+    wait(w, SLEEP_MS + 200)
+    assert w._yes.awake
+    assert w._drawn[0][1].width() > 100
+    next(b for f in w._firm for b in f.winfo_children() if isinstance(b, Button)).press()
+    _watch("file:///C:/Windows/notepad.exe")
+    assert played == [url]

@@ -24,9 +24,10 @@ async def client(office: Office) -> AsyncIterator[Client]:
 async def test_the_tools_and_what_they_say_of_themselves(client: Client) -> None:
     tools = {t.name: t for t in (await client.list_tools()).tools}
     reads = {"channel", "videos", "video", "stats", "comments", "changes"}
-    assert set(tools) == reads | {"video_edit", "thumbnail_set", "video_upload", "undo"}
+    asks = {"video_edit", "thumbnail_set", "video_upload", "video_visibility", "video_category", "undo"}
+    assert set(tools) == reads | asks
     writes = {n for n, t in tools.items() if t.annotations and not t.annotations.read_only_hint}
-    assert writes == {"video_edit", "thumbnail_set", "video_upload", "undo"}
+    assert writes == asks
     assert not any("delete" in n or "approve" in n for n in tools)
 
 
@@ -67,7 +68,7 @@ async def test_a_change_with_a_yes_and_its_way_back(client: Client, office: Offi
 async def test_it_stays_small(client: Client, office: Office) -> None:
     """All of this is read by the AI, and paid for in tokens: about one for four characters."""
     tools = [t.model_dump_json(by_alias=True, exclude_none=True) for t in (await client.list_tools()).tools]
-    assert sum(map(len, tools)) + len(client.instructions or "") < 8000
+    assert sum(map(len, tools)) + len(client.instructions or "") < 10_000
 
     office.desk.answer = Answer.YES
     office.site.videos[FILM]["snippet"]["description"] = "\n".join(f"A line that stays, number {i}" for i in range(150))

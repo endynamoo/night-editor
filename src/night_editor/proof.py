@@ -72,6 +72,7 @@ class Proof:
     reason: str = ""
     pictures: tuple[Picture, ...] = ()
     video: NewVideo | None = None
+    still: str = ""  # the picture of the video it is about, in base64
 
     @property
     def fingerprint(self) -> str:
@@ -95,6 +96,8 @@ class Proof:
             said += [f"A new link in the {name} whose name can deceive: {_short(link)}" for link in odd[:ODD_SHOWN]]
             if len(odd) > ODD_SHOWN:
                 said.append(f"And {len(odd) - ODD_SHOWN} more new links like that")
+            if c.field == "Visibility" and "public" in c.after and not c.before.startswith("public"):
+                said.append("Everyone will be able to see this video, and YouTube may tell your subscribers")
             if c.field == "Tags":
                 old, new = c.before.split("\n"), c.after.split("\n")
                 stay, stayed = [t for t in old if t in new], [t for t in new if t in old]
@@ -127,5 +130,6 @@ class Proof:
             changes=tuple(Change(str(c["field"]), str(c["before"]), str(c["after"])) for c in data["changes"]),
             reason=str(data["reason"]),
             pictures=tuple(Picture(**{str(k): str(v) for k, v in p.items()}) for p in data.get("pictures", ())),
+            still=str(data.get("still", "")),
             video=NewVideo(**{str(k): str(v) for k, v in film.items()}) if (film := data.get("video")) else None,
         )

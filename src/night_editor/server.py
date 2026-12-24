@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 
 from night_editor import __version__
 from night_editor.archive import Cutting
-from night_editor.editor import REASON_MOST, SWAPS_MOST, Done, Editor, Swap
+from night_editor.editor import REASON_MOST, SWAPS_MOST, VIDEOS_MOST, Done, Editor, Swap
 from night_editor.errors import NightEditorError
 from night_editor.ledger import LedgerBroken
 from night_editor.text import side_by_side
@@ -221,6 +221,29 @@ def build(editor: Editor, today: Callable[[], date] = date.today) -> MCPServer:
         text = VideoText(title, description, tuple(tags or ()))
         check = from_thread.check_cancelled
         return _done(editor.upload(file, text, reason, check, for_kids=made_for_kids, category=category))
+
+    @server.tool(title="Who can see a video", annotations=_CHANGE)
+    @_plain
+    def video_visibility(
+        video_id: VideoId,
+        visibility: Literal["public", "unlisted", "private"],
+        reason: Reason,
+        at: Annotated[
+            str, Field(description="Only with public: go public then, by the user's clock, like 2026-12-31T18:00")
+        ] = "",
+    ) -> dict[str, Any]:
+        """Makes a video public, now or at a time, or unlisted or private. The user is asked."""
+        return _done(editor.set_visibility(video_id, visibility, at, reason, from_thread.check_cancelled))
+
+    @server.tool(title="Change the category", annotations=_CHANGE)
+    @_plain
+    def video_category(
+        video_ids: Annotated[list[VideoId], Field(min_length=1, max_length=VIDEOS_MOST)],
+        category: Category,
+        reason: Reason,
+    ) -> dict[str, Any]:
+        """Puts one or many videos into a category. The user is asked once, with the whole list."""
+        return _done(editor.set_category(tuple(video_ids), category, reason, from_thread.check_cancelled))
 
     @server.tool(title="Changes so far", annotations=_READ)
     @_plain

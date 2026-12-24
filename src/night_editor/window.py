@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -38,6 +39,7 @@ SIDES: Final = (("Before", "gone"), ("After", "new"))
 EDGE: Final = 28
 INSET: Final = 14
 PICTURE_HIGH: Final = 300
+STILL_WIDE, STILL_HIGH = 400, 225
 
 
 class Window:
@@ -70,9 +72,12 @@ class Window:
         body.pack(fill="both", expand=True, padx=EDGE, pady=(2, 10))
         if proof.video:
             self._video(self._sheet(body, "File", grows=False), proof.video)
+        if proof.still:
+            self._still(self._sheet(body, "Video", grows=False), proof)
         for picture in proof.pictures:
             self._picture(self._sheet(body, "Picture", grows=False), picture)
-        show = {"Title": self._title, "Tags": self._tags, "Spoken language": self._short}
+        show = {"Title": self._title, "Tags": self._tags}
+        show |= dict.fromkeys(("Spoken language", "Visibility"), self._short)
         if proof.video:  # nothing was there before, so there is nothing to compare
             show = {"Title": self._new_title, "Tags": self._new_tags}
         rest = self._new_long if proof.video else self._long
@@ -215,6 +220,16 @@ class Window:
         self._wrapped(words, reveal(video.file), fonts.bold, "", look.sheet).pack(fill="x")
         self._wrapped(words, video.about, fonts.text, "", look.sheet).pack(fill="x", pady=(3, 0))
         self._wrapped(words, video.settings, fonts.small, look.soft, look.sheet).pack(fill="x", pady=(3, 0))
+
+    def _still(self, sheet: tk.Frame, proof: Proof) -> None:
+        """So that nobody publishes the wrong one."""
+        unit = self.root.winfo_fpixels("1i") / 96
+        drawn = _photo(self.root, proof.still, round(STILL_WIDE * unit), round(STILL_HIGH * unit))
+        place = tk.Label(sheet, image=drawn, bg=self.look.sheet, borderwidth=0)
+        place.pack(side="left", padx=INSET, pady=INSET)
+        self._drawn.append((place, drawn))
+        watch = Button(sheet, self.look, self.fonts.bold, "Watch", lambda: _watch(proof.url), strong=False)
+        watch.pack(side="right", padx=INSET, pady=10)
 
     def _new_title(self, sheet: tk.Frame, change: Change) -> None:
         sheet.columnconfigure(0, weight=1)
@@ -484,11 +499,17 @@ def _photo(root: tk.Tk, data: str, wide: int, high: int) -> tk.PhotoImage:
 
 
 def _play(file: str) -> None:
-    """In the program the user plays videos with. Only MP4 and MOV get this far."""
+    """In the program the user has for it. Only MP4, MOV and addresses at YouTube get this far."""
     if sys.platform == "win32":
         os.startfile(file)  # noqa: S606
     else:
         subprocess.Popen(["/usr/bin/open" if sys.platform == "darwin" else "xdg-open", file])
+
+
+def _watch(url: str) -> None:
+    """In the browser, where the user is signed in and sees their private videos too."""
+    if re.fullmatch(r"https://www\.youtube\.com/watch\?v=[\w-]{11}", url):
+        _play(url)
 
 
 def _open() -> tk.Tk:

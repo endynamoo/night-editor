@@ -9,9 +9,10 @@ import json
 import re
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta
 from itertools import islice
 from typing import Any, Literal
 
@@ -32,6 +33,8 @@ READ_BACK_TRIES = 4
 MANY = 10_000
 ALIKE = 0.8  # with less in common, a line is not one that was meant
 SWAPS_MOST = 50
+VIDEOS_MOST = 50  # in one question; YouTube gives as many at once
+SOON = timedelta(minutes=5)
 WAIT_FOR_A_TURN = 600  # seconds, while another question is open
 WAITING_MOST = 8  # so many calls at once; more would leave no thread for reading
 ASKS_FOR_A_CHANGE = 2  # so many questions for each change a day allows: nobody is asked until they are tired
@@ -135,6 +138,39 @@ def picture_proof(video: Video, old: bytes, new: Shot, source: str, question: st
             ),
         ),
     )
+
+
+def _seen_by(privacy: str, at: str) -> str:
+    match privacy:
+        case "private" if at:
+            when = datetime.fromisoformat(at).astimezone()
+            return f"private until {when:%A, %B} {when.day}, {when:%Y, %H:%M}, then public"
+        case "private":
+            return "private: only you can see it"
+        case "unlisted":
+            return "unlisted: whoever has the link can see it"
+    return "public: everyone can see it"
+
+
+def _same_time(one: str, other: str) -> bool:
+    return one == other or bool(one and other and datetime.fromisoformat(one) == datetime.fromisoformat(other))
+
+
+def _planned(at: str) -> str:
+    """A time by the user's clock, as YouTube wants it. One that has passed would mean "now"."""
+    try:
+        when = datetime.fromisoformat(at).astimezone(UTC)
+    except (ValueError, OverflowError):
+        raise Refused("`at` is a time by the user's clock, like 2026-12-31T18:00") from None
+    if when < datetime.now(UTC) + SOON:
+        raise Refused(f"`at` has to be at least {SOON.seconds // 60} minutes from now; leave it out for right away")
+    return when.isoformat(timespec="seconds")
+
+
+def _in_category(video: Video, text: VideoText) -> str:
+    number = text.kept.get("categoryId", "")
+    language = "" if video.text.spoken == text.spoken else f", spoken language {text.spoken}"
+    return f"{CATEGORIES.get(number, f'category {number}')}{language} \u00b7 {video.text.title}"
 
 
 def upload_proof(film: Film, text: VideoText, reason: str, *, for_kids: bool) -> Proof:
@@ -268,8 +304,12 @@ class Editor:
                     f"change {cutting.id} was an upload, and Night Editor cannot delete. The user can do that "
                     "themselves in YouTube Studio"
                 )
-            video = self.youtube.video(cutting.video_id)
             question = f"Take back the change of {cutting.at[:10]}?"
+            if "categories" in cutting.before:
+                return self._categories("undo", cutting.before["categories"], question, reason, check)
+            video = self.youtube.video(cutting.video_id)
+            if "visibility" in cutting.before:
+                return self._visibility("undo", video, cutting.before["visibility"], "", question, reason, check)
             if "thumbnail" in cutting.before:
                 if (old := self.archive.picture(cutting)) is None:
                     raise Refused(f"the picture from before change {cutting.id} is not in the archive any more")
@@ -320,6 +360,104 @@ class Editor:
                 is_done=lambda now: now.text.reads_as(new) and now.privacy == "private",
             )
             return self._carry_out(plan, check)
+
+    def set_visibility(self, video_id: str, privacy: str, at: str, reason: str, check: Callable[[], None]) -> Done:
+        self._may_write()
+        if at and privacy != "public":
+            raise Refused("`at` is for a video that shall be public from then on")
+        planned = _planned(at) if at else ""
+        with self._turn(check):
+            video = self.youtube.video(video_id)
+            if planned and video.privacy != "private":
+                raise Refused(f"only a private video can go public later, and this one is {video.privacy}")
+            privacy = "private" if planned else privacy
+            question = "Change who can see this video?"
+            return self._visibility("video_visibility", video, privacy, planned, question, reason, check)
+
+    def _visibility(
+        self, tool: str, video: Video, privacy: str, at: str, question: str, reason: str, check: Callable[[], None]
+    ) -> Done:
+        if video.privacy == privacy and _same_time(video.goes_public, at):
+            raise Refused(f"nothing would change: the video is {_seen_by(privacy, at)}")
+        before, after = _seen_by(video.privacy, video.goes_public), _seen_by(privacy, at)
+        try:
+            still = base64.b64encode(self.youtube.picture(video)).decode()
+        except YouTubeError:  # it only helps to recognize the video
+            still = ""
+        changes = (Change("Visibility", before, after),)
+        proof = Proof(question, _target(video), video.url, changes, _plain(reason), still=still)
+        plan = _Plan(
+            tool=tool,
+            video=video,
+            proof=proof,
+            wish=hashlib.sha256(f"{video.id} visibility {privacy} {at}".encode()).hexdigest(),
+            before={"visibility": video.privacy},
+            after={"visibility": privacy} | ({"public from": at} if at else {}),
+            is_still=lambda: self._is_still(
+                video, lambda now: now.text == video.text and _same_time(now.goes_public, video.goes_public)
+            ),
+            write=lambda: self.youtube.write_visibility(video, privacy, at),
+            is_done=lambda now: (
+                now.privacy == privacy and _same_time(now.goes_public, at) and now.settings == video.settings
+            ),
+        )
+        return self._carry_out(plan, check)
+
+    def set_category(self, video_ids: tuple[str, ...], category: str, reason: str, check: Callable[[], None]) -> Done:
+        """One question for many videos: 24 windows with the same question would not be read."""
+        self._may_write()
+        ids = tuple(dict.fromkeys(video_ids))
+        if not 0 < len(ids) <= VIDEOS_MOST:
+            raise Refused(f"between 1 and {VIDEOS_MOST} videos at once")
+        number = next(k for k, name in CATEGORIES.items() if name == category)
+        with self._turn(check):
+            question = "Change the category of these videos?" if len(ids) > 1 else "Change this video's category?"
+            return self._categories("video_category", dict.fromkeys(ids, number), question, reason, check)
+
+    def _categories(
+        self, tool: str, wanted: Mapping[str, str], question: str, reason: str, check: Callable[[], None]
+    ) -> Done:
+        pairs = [
+            (v, replace(v.text, kept={**v.text.kept, "categoryId": wanted[v.id]}).with_a_spoken_language())
+            for v in self.youtube.some(list(wanted))
+            if v.text.kept.get("categoryId") != wanted[v.id]
+        ]
+        if not pairs:
+            raise Refused("nothing would change: they are in that category already")
+        lines = (
+            "\n".join(_in_category(v, text(v, new)) for v, new in pairs)
+            for text in (lambda v, _: v.text, lambda _, n: n)
+        )
+        many = "1 video" if len(pairs) == 1 else f"{len(pairs)} videos"
+        proof = Proof(question, f"{many} of your channel", "", (Change("Category", *lines),), _plain(reason))
+        ids = [v.id for v, _ in pairs]
+
+        def write() -> str:
+            for done, (video, new) in enumerate(pairs):
+                try:
+                    check()
+                    self.youtube.write_text(video, new)
+                except YouTubeError as error:
+                    if not done:
+                        raise
+                    raise NoAnswer(f"{done} of {len(pairs)} were changed, then: {error}") from error
+            return ids[0]
+
+        def all_done(_: Video) -> bool:
+            return all(now.text.reads_as(new) for now, (_, new) in zip(self.youtube.some(ids), pairs, strict=True))
+
+        plan = _Plan(
+            tool=tool,
+            video=pairs[0][0],
+            proof=proof,
+            wish=hashlib.sha256(json.dumps(["category", {i: wanted[i] for i in ids}]).encode()).hexdigest(),
+            before={"categories": {v.id: v.text.kept.get("categoryId", "") for v, _ in pairs}},
+            after={"categories": {i: wanted[i] for i in ids}},
+            is_still=lambda: [now.text for now in self.youtube.some(ids)] == [v.text for v, _ in pairs],
+            write=write,
+            is_done=all_done,
+        )
+        return self._carry_out(plan, check)
 
     @contextmanager
     def _turn(self, check: Callable[[], None]) -> Iterator[None]:

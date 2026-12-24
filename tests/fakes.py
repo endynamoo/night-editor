@@ -118,6 +118,9 @@ class FakeYouTube:
                 return Reply(200, {"items": [self._item(i) for i in params["id"].split(",") if i in self.videos]})
             case ("GET", "commentThreads"):
                 return Reply(200, {"items": [self._comment()]})
+            case ("PUT", "videos") if params["part"] == "status":
+                assert isinstance(body, Mapping)
+                return self._set_status(body, headers)
             case ("PUT", "videos"):
                 assert isinstance(body, Mapping)
                 return self._update(body, headers)
@@ -149,6 +152,20 @@ class FakeYouTube:
         if not name.endswith("maxres.jpg"):
             return None
         return self.picture if fresh and url not in self.looked[:-1] else self.cached
+
+    def _set_status(self, body: Mapping[str, Any], headers: Mapping[str, str]) -> Reply:
+        """What is left out falls back to what the real one likes best."""
+        if self.fail_with:
+            return self.fail_with
+        video_id = body["id"]
+        assert headers["If-Match"] == self._etag(video_id)
+        likes = {"license": "youtube", "embeddable": False, "publicStatsViewable": False}
+        old = {k: v for k, v in self.videos[video_id]["status"].items() if k in {"privacyStatus", "uploadStatus"}}
+        self.videos[video_id]["status"] = likes | old | dict(body["status"])
+        self.version[video_id] += 1
+        if self.garble:
+            self.garble(self.videos[video_id]["status"])
+        return Reply(200, self._item(video_id))
 
     def _set_picture(self, video_id: str, picture: bytes) -> Reply:
         if self.fail_with:
