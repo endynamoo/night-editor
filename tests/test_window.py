@@ -6,6 +6,8 @@ import base64
 import hashlib
 import os
 import random
+import subprocess
+import sys
 import tkinter as tk
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -16,7 +18,7 @@ from night_editor.cli import DEMO
 from night_editor.look import DAY, NIGHT
 from night_editor.parts import Button
 from night_editor.proof import Change, Moving, NewVideo, Picture, Proof
-from night_editor.window import PAD, SLEEP_MS, Window, _lines, _number, _on_screen, _watch
+from night_editor.window import LATE, PAD, SLEEP_MS, Window, _lines, _number, _on_screen, _watch
 from tests.fakes import jpeg, real_film
 
 pytestmark = pytest.mark.window
@@ -464,3 +466,23 @@ def test_a_video_to_publish_is_shown_and_can_be_watched(
     next(b for b in buttons(w.root) if b not in {w._yes, w._no}).press()
     _watch("file:///C:/Windows/notepad.exe")
     assert played == [url]
+
+
+# --- Found on the real channel (2026-12-24): a window that stayed invisible -----------------------------------------
+
+
+def test_words_that_wrap_ask_for_no_room(opened: Callable[[Proof], Window]) -> None:
+    """Two captions side by side took a pixel from each other in turn, for ever. It took one certain path."""
+    w = opened(DEMO)
+    short, long = (w._wrapped(w.root, text, w.fonts.text) for text in ("a", "a long caption " * 40))
+    assert short.winfo_reqwidth() == long.winfo_reqwidth()
+
+
+def test_a_window_that_does_not_become_visible_gives_up() -> None:
+    root = Path(__file__).parent.parent
+    code = (
+        f"import sys; sys.path[:0] = {[str(root / 'src')]!r}\n"
+        "import time, night_editor.window as w\nfrom night_editor.cli import DEMO\n"
+        "w.PATIENCE = 1\nw.Window._place = lambda *_: time.sleep(30)\nw.Window(DEMO, 60)\n"
+    )
+    assert subprocess.run([sys.executable, "-c", code], capture_output=True, timeout=25, check=False).returncode == LATE
