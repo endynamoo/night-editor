@@ -5,6 +5,8 @@ Every request goes through `YouTube._call`, which knows a short list of what may
 
 from __future__ import annotations
 
+import re
+import time
 import unicodedata
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
@@ -30,6 +32,7 @@ _COMMENTS_NEED_MORE: Final = (
 TITLE_MOST: Final = 100
 DESCRIPTION_MOST: Final = 5000
 TAGS_MOST: Final = 500
+SHORT_MOST: Final = 180  # seconds
 
 
 class YouTubeError(NightEditorError):
@@ -149,7 +152,8 @@ class Video:
     comments: int
     processed: bool = True
     own_picture: bool = False
-    pictures: tuple[str, ...] = ()  # where its picture can be seen, the largest first
+    short: bool = False
+    pictures: tuple[str, ...] = ()  # where its picture can be seen, the best first
 
     @property
     def url(self) -> str:
@@ -170,14 +174,26 @@ class Video:
             comments=int(n.get("commentCount", 0)),
             processed=item.get("status", {}).get("uploadStatus", "processed") == "processed",
             own_picture=bool(item.get("contentDetails", {}).get("hasCustomThumbnail")),
-            pictures=tuple(
-                p["url"] for p in sorted(s.get("thumbnails", {}).values(), key=_area, reverse=True) if "url" in p
-            ),
+            short=_is_short(item),
+            pictures=_pictures(s.get("thumbnails", {})),
         )
 
 
-def _area(picture: Mapping[str, Any]) -> int:
-    return int(picture.get("width", 0)) * int(picture.get("height", 0))
+def _is_short(item: Mapping[str, Any]) -> bool:
+    """YouTube does not say it in one word: upright or square, and three minutes at the most."""
+    player = item.get("player", {})
+    wide, high = int(player.get("embedWidth", 0)), int(player.get("embedHeight", 0))
+    long = re.fullmatch(r"PT(?:(\d+)M)?(?:(\d+)S)?", item.get("contentDetails", {}).get("duration", ""))
+    return long is not None and 0 < wide <= high and int(long[1] or 0) * 60 + int(long[2] or 0) <= SHORT_MOST
+
+
+def _pictures(sizes: Mapping[str, Mapping[str, Any]]) -> tuple[str, ...]:
+    """The upright one of a Short first, then the largest."""
+
+    def rank(name: str) -> tuple[bool, int]:
+        return name == "shortsAspectRatio", int(sizes[name].get("width", 0)) * int(sizes[name].get("height", 0))
+
+    return tuple(sizes[name]["url"] for name in sorted(sizes, key=rank, reverse=True))
 
 
 @dataclass(frozen=True, slots=True)
@@ -279,7 +295,9 @@ class YouTube:
 
     def _videos(self, ids: list[str]) -> list[Video]:
         got = self._call(
-            "GET", DATA + "videos", {"part": "snippet,status,statistics,contentDetails", "id": ",".join(ids)}
+            "GET",
+            DATA + "videos",
+            {"part": "snippet,status,statistics,contentDetails,player", "id": ",".join(ids), "maxHeight": "720"},
         )
         by_id = {i["id"]: Video.from_item(i) for i in got.get("items", [])}
         return [by_id[i] for i in ids if i in by_id]
@@ -292,9 +310,12 @@ class YouTube:
         return found[0]
 
     def picture(self, video: Video) -> bytes:
-        """The picture a video has now. YouTube names some sizes that are not there, so the first that is."""
+        """The picture a video has now. YouTube names some sizes that are not there, so the first that is.
+
+        For two hours after a change the plain address still gives the old one. One nobody has asked for yet does not.
+        """
         for url in video.pictures:
-            if data := self._look(url):
+            if data := self._look(url if "?" in url else f"{url}?now={time.time_ns()}"):
                 return data
         raise YouTubeError("the picture the video has now could not be read")
 

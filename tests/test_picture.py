@@ -104,15 +104,20 @@ def test_somebody_else_was_faster(office: Office, file: Path) -> None:
 def test_a_lost_answer_and_a_refusal(office: Office, file: Path) -> None:
     office.desk.answer = Answer.YES
     office.site.lose_the_answer = True
+    set_it(office, file)
+    assert office.events[-2:] == ["writing", "written"], "there is another picture now, so it had arrived"
+    office.site.lose_the_answer = False
+    Image.new("RGB", (1280, 720), "green").save(file)
+    office.site.fail_with = Reply(503, {})
     with pytest.raises(Refused, match="not clear"):
         set_it(office, file)
     assert office.events[-1] == "perhaps written"
-    assert office.ledger.made_today() == 1
+    assert office.ledger.made_today() == 2
+    Image.new("RGB", (1280, 720), "white").save(file)
     office.site.fail_with = Reply(403, {"error": {"message": "Verify your phone number first"}})
-    Image.new("RGB", (1280, 720), "green").save(file)
     with pytest.raises(YouTubeError, match="phone number"):
         set_it(office, file)
-    assert office.ledger.made_today() == 1
+    assert office.ledger.made_today() == 2
 
 
 def test_a_video_that_is_not_ready_and_one_that_is_not_ours(office: Office, file: Path) -> None:
@@ -133,7 +138,7 @@ def test_nothing_but_the_picture_goes_along(tmp_path: Path) -> None:
     exif.get_ifd(0x8825)[1] = "N"
     image.save(path, exif=exif, comment=b"a secret comment")
     path.write_bytes(path.read_bytes() + b"PK a whole archive")
-    sent = drawn_anew(read(str(path))).data
+    sent = drawn_anew(read(str(path)), short=False).data
     for secret in (b"Somebody", b"secret", b"PK a whole", b"Exif"):
         assert secret in path.read_bytes()
         assert secret not in sent
@@ -144,34 +149,90 @@ def test_a_photo_taken_sideways_stands_upright(tmp_path: Path) -> None:
     exif = Image.Exif()
     exif[0x0112] = 6
     Image.new("RGB", (1280, 720), "orange").save(path, exif=exif)
-    shot = drawn_anew(read(str(path)))
-    assert (shot.width, shot.height) == (720, 1280)
-    assert "fits a Short" in shot.remark
+    shot = drawn_anew(read(str(path)), short=True)
+    assert (shot.width, shot.height, shot.remark) == (720, 1280, "")
 
 
 @pytest.mark.parametrize(
-    ("size", "becomes", "remark"),
-    [((1280, 720), (1280, 720), ""), ((7680, 4320), (3840, 2160), ""), ((1000, 1000), (1000, 1000), "not 16:9")],
+    ("size", "short", "becomes", "remark"),
+    [
+        ((1280, 720), False, (1280, 720), ""),
+        ((7680, 4320), False, (3840, 2160), ""),
+        ((1000, 1000), False, (1000, 1000), "black bars"),
+        ((1080, 1920), False, (1080, 1920), "black bars"),
+        ((1080, 1920), True, (1080, 1920), ""),
+        ((4320, 7680), True, (2160, 3840), ""),
+        ((1280, 720), True, (405, 720), "only the middle"),
+        ((1000, 4000), True, (1000, 1778), "only the middle"),
+    ],
 )
-def test_sizes(size: tuple[int, int], becomes: tuple[int, int], remark: str) -> None:
-    shot = drawn_anew(jpeg("orange", size))
-    assert (shot.width, shot.height) == becomes
+def test_sizes(size: tuple[int, int], short: bool, becomes: tuple[int, int], remark: str) -> None:
+    shot = drawn_anew(jpeg("orange", size), short=short)
+    assert abs(shot.width - becomes[0]) <= 1
+    assert shot.height == becomes[1]
     assert remark in shot.remark
     assert bool(remark) == bool(shot.remark)
+
+
+def test_of_a_shorts_picture_the_middle_is_shown_and_sent(office: Office, tmp_path: Path) -> None:
+    """Found on the real channel: YouTube cut half of the picture away, and nobody had been told."""
+    wide = Image.new("RGB", (1280, 720), "orange")
+    wide.paste("green", (440, 0, 840, 720))
+    wide.save(tmp_path / "wide.png")
+    office.site.videos[FILM] |= {
+        "player": {"embedWidth": "405", "embedHeight": "720"},
+        "contentDetails": {"duration": "PT37S"},
+    }
+    office.desk.answer = Answer.YES
+    set_it(office, tmp_path / "wide.png")
+    (shown,) = office.desk.asked[0].pictures
+    assert "only the middle" in shown.remark
+    assert base64.b64decode(shown.after) == office.site.pictures_sent[0]
+    sent = Image.open(BytesIO(office.site.pictures_sent[0])).convert("RGB")
+    assert sent.size == (405, 720)
+    for x in (5, 400):
+        red, green, _ = sent.getpixel((x, 300))  # type: ignore[misc]
+        assert green > red
+
+
+@pytest.mark.parametrize(
+    ("wide", "high", "long", "short"),
+    [
+        ("405", "720", "PT37S", True),
+        ("720", "720", "PT3M", True),
+        ("405", "720", "PT3M1S", False),
+        ("405", "720", "PT1H", False),
+        ("1280", "720", "PT37S", False),
+        (None, None, "PT37S", False),
+        ("405", "720", "", False),
+    ],
+)
+def test_what_a_short_is(office: Office, wide: str | None, high: str | None, long: str, short: bool) -> None:
+    player = {"embedWidth": wide, "embedHeight": high} if wide else {}
+    office.site.videos[FILM] |= {"player": player, "contentDetails": {"duration": long}}
+    assert office.editor.youtube.video(FILM).short is short
+
+
+def test_the_old_picture_does_not_come_out_of_a_cache(office: Office, file: Path) -> None:
+    """Found on the real channel: for two hours after a change YouTube's plain address still gave the one before."""
+    office.desk.answer = Answer.YES
+    set_it(office, file)
+    office.editor.undo(None, "back", nobody_leaves)
+    assert base64.b64decode(office.desk.asked[1].pictures[0].before) == office.site.pictures_sent[0]
 
 
 @pytest.mark.parametrize("raw", [b"", b"client_secret", b"%PDF-1.7", b"GIF89a" + b"\0" * 90, jpeg("red")[:200]])
 def test_what_is_no_picture_never_leaves(raw: bytes) -> None:
     with pytest.raises(PictureError, match="not a PNG, JPEG or WebP"):
-        drawn_anew(raw)
+        drawn_anew(raw, short=False)
 
 
 def test_pictures_that_are_too_small_or_unfold_into_too_much(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(PictureError, match="only 320"):
-        drawn_anew(jpeg("red", (320, 180)))
+        drawn_anew(jpeg("red", (320, 180)), short=False)
     monkeypatch.setattr(picture, "PIXELS_MOST", 1000)
     with pytest.raises(PictureError, match="more than 1,000 pixels"):
-        drawn_anew(jpeg("red"))
+        drawn_anew(jpeg("red"), short=False)
 
 
 @pytest.mark.parametrize(

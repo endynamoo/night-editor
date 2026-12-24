@@ -62,7 +62,8 @@ class FakeYouTube:
         self.lose_the_answer = False
         self.deaf = 0  # so many reads after a write get no answer
         self.late = 0  # so many reads after a write still get the old state
-        self.picture = jpeg("navy")
+        self.picture = self.cached = jpeg("navy")
+        self.looked: list[str] = []
         self.pictures_sent: list[bytes] = []
 
     def send(
@@ -99,14 +100,19 @@ class FakeYouTube:
         return Reply(200, {"columnHeaders": columns, "rows": [["2026-12-20", 12], ["2026-12-21", 30]]})
 
     def look(self, url: str) -> bytes | None:
-        return self.picture if url.endswith("maxres.jpg") else None
+        """As the real one: for a while the plain address still gives the old picture, one never asked for does not."""
+        name, _, fresh = url.partition("?")
+        self.looked.append(url)
+        if not name.endswith("maxres.jpg"):
+            return None
+        return self.picture if fresh and url not in self.looked[:-1] else self.cached
 
     def _set_picture(self, video_id: str, picture: bytes) -> Reply:
         if self.fail_with:
             return self.fail_with
         self.picture = picture
         self.pictures_sent.append(picture)
-        self.videos[video_id]["contentDetails"] = {"hasCustomThumbnail": True}
+        self.videos[video_id].setdefault("contentDetails", {})["hasCustomThumbnail"] = True
         if self.lose_the_answer:
             raise NoAnswer("YouTube could not be reached")
         return Reply(200, {"items": [{}]})

@@ -36,22 +36,11 @@ class Shot:
     data: bytes
     width: int
     height: int
+    remark: str = ""  # what YouTube does with it, where that may surprise
 
     @property
     def size(self) -> str:
         return f"{self.width} \u00d7 {self.height}"
-
-    @property
-    def remark(self) -> str:
-        """What YouTube does with a picture of another shape."""
-        shape = max(self.width, self.height) / min(self.width, self.height)
-        if abs(shape - _WIDE) > _WIDE * _CLOSE:
-            return "The picture is not 16:9. YouTube puts black bars around it, and of a Short's it cuts off the edges"
-        return "The picture is upright. That fits a Short; any other video gets black bars" if self.upright else ""
-
-    @property
-    def upright(self) -> bool:
-        return self.height > self.width
 
 
 def read(file: str) -> bytes:
@@ -72,8 +61,9 @@ def read(file: str) -> bytes:
     return raw
 
 
-def drawn_anew(raw: bytes, least: int = LEAST) -> Shot:
-    """The picture in a file, upright, in plain colours, and no larger than YouTube keeps it."""
+def drawn_anew(raw: bytes, *, short: bool, least: int = LEAST) -> Shot:
+    """The picture in a file, upright, in plain colours, and no larger than YouTube keeps it. Of a Short's picture
+    YouTube shows only the middle, so that is all we take: nobody should say yes to what will not be seen."""
     try:
         with Image.open(BytesIO(raw), formats=KINDS) as image:
             if image.width * image.height > PIXELS_MOST:
@@ -87,7 +77,21 @@ def drawn_anew(raw: bytes, least: int = LEAST) -> Shot:
         )
     plain = Image.new("RGB", upright.size)
     plain.paste(upright, mask=upright.getchannel("A"))
-    plain.thumbnail((LONG, SHORT) if plain.width >= plain.height else (SHORT, LONG), Image.Resampling.LANCZOS)
+    remark = ""
+    if abs(plain.width / plain.height / (1 / _WIDE if short else _WIDE) - 1) > _CLOSE:
+        remark = (
+            "This is a Short: YouTube shows only the middle of the picture, 9:16. That is what you see here"
+            if short
+            else "The picture is not 16:9. YouTube puts black bars around it"
+        )
+        if short:
+            plain = ImageOps.fit(plain, _middle(*plain.size))
+    plain.thumbnail((SHORT, LONG) if plain.height > plain.width else (LONG, SHORT), Image.Resampling.LANCZOS)
     out = BytesIO()
     plain.save(out, "JPEG", quality=_QUALITY)
-    return Shot(out.getvalue(), plain.width, plain.height)
+    return Shot(out.getvalue(), plain.width, plain.height, remark)
+
+
+def _middle(width: int, height: int) -> tuple[int, int]:
+    """The largest 9:16 there is in a picture."""
+    return (round(height / _WIDE), height) if width / height > 1 / _WIDE else (width, round(width * _WIDE))

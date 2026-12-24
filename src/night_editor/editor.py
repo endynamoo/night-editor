@@ -70,7 +70,7 @@ class _Plan:
     after: dict[str, Any]
     is_still: Callable[[Video], bool]  # what was shown as "before" is what is there
     write: Callable[[], None]
-    is_done: Callable[[Video], bool] | None  # None: it cannot be compared
+    is_done: Callable[[Video], bool]
     old_picture: bytes | None = None
 
 
@@ -240,16 +240,17 @@ class Editor:
             if "thumbnail" in cutting.before:
                 if (old := self.archive.picture(cutting)) is None:
                     raise Refused(f"the picture from before change {cutting.id} is not in the archive any more")
-                shot = drawn_anew(old, least=1)
+                shot = drawn_anew(old, short=video.short, least=1)
                 return self._picture("undo", video, shot, "the archive, as YouTube showed it", question, reason, check)
             new = video.text.with_words_of(VideoText.from_snippet(cutting.before))
             return self._change("undo", video, new, question, reason, check)
 
     def set_picture(self, video_id: str, file: str, reason: str, check: Callable[[], None]) -> Done:
         self._may_write()
-        shot = drawn_anew(read(file))  # before the turn: a large one takes a moment
+        raw = read(file)
         with self._turn(check):
             video = self.youtube.video(video_id)
+            shot = drawn_anew(raw, short=video.short)
             return self._picture("thumbnail_set", video, shot, file, "Change this video's picture?", reason, check)
 
     @contextmanager
@@ -335,7 +336,7 @@ class Editor:
             after={"thumbnail": shown.about_after},
             is_still=lambda now: self.youtube.picture(now) == old,
             write=lambda: self.youtube.write_picture(video, new.data),
-            is_done=None,  # YouTube draws its own sizes from it, and shows the old one for a while
+            is_done=lambda now: self.youtube.picture(now) != old,  # YouTube draws its own sizes from ours
             old_picture=old,
         )
         return self._carry_out(plan, check)
@@ -388,11 +389,11 @@ class Editor:
             raise
         else:
             self.ledger.append("written", **about)
-            if plan.is_done is None:
+            if plan.old_picture is not None:  # there is nothing to compare it with, letter by letter
                 return Done(cutting.id, video, "sent as approved")
 
-        after = self._read_back(video.id, plan.is_done) if plan.is_done else None
-        if after is not None and plan.is_done and plan.is_done(after):
+        after, done = self._read_back(plan)
+        if after is not None and done:
             if lost:
                 self.ledger.append("written", **about, why=str(lost))
             return Done(cutting.id, after)
@@ -414,19 +415,20 @@ class Editor:
             "show them the video as it is now, and offer to undo it"
         )
 
-    def _read_back(self, video_id: str, is_done: Callable[[Video], bool]) -> Video | None:
-        """The video as it is after the change. YouTube can take a moment to show what it has just accepted."""
+    def _read_back(self, plan: _Plan) -> tuple[Video | None, bool]:
+        """The video as it is after the change, and whether that is what was approved. YouTube can take a moment to
+        show what it has just accepted."""
         now = None
         for turn in range(1 + READ_BACK_TRIES):
             if turn:
                 self._pause(1)
             try:
-                now = self.youtube.video(video_id)
+                now = self.youtube.video(plan.video.id)
+                if plan.is_done(now):
+                    return now, True
             except YouTubeError:
                 continue
-            if is_done(now):
-                break
-        return now
+        return now, False
 
 
 def _no(answer: Answer) -> str:
