@@ -291,15 +291,18 @@ def test_a_no_is_for_the_thread_whichever_comment_in_it_is_named(office: Office)
         write(office, "Thank you!", office.site.first)
     with pytest.raises(Refused, match="not asked again"):
         write(office, "Thank you!", second)
-    with pytest.raises(Refused, match="said no"):
+    assert len(office.desk.asked) == 1
+    with pytest.raises(Refused, match="the user said no"):
         write(office, "Thank you!", other)
+    assert len(office.desk.asked) == 2
 
 
 def test_the_same_words_under_another_video_are_another_question(office: Office) -> None:
     office.site.videos[SECRET]["status"]["privacyStatus"] = "unlisted"
     for video in (FILM, SECRET):
-        with pytest.raises(Refused, match="said no"):
+        with pytest.raises(Refused, match="the user said no"):
             write(office, "Which headset?", video=video)
+    assert len(office.desk.asked) == 2
 
 
 def test_what_youtube_does_to_the_words_is_no_other_text(office: Office) -> None:

@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import asdict
 from datetime import date
 from functools import wraps
+from inspect import cleandoc
 from typing import Annotated, Any, Final, Literal
 
 from anyio import from_thread
@@ -142,7 +143,8 @@ Category = Literal[
 
 
 def _plain[**P, R](tool: Callable[P, R]) -> Callable[P, R]:
-    """Our own errors, as sentences the model can act on. Any other stays inside."""
+    """Our own errors, as sentences the model can act on. Any other stays inside. And its description without the spaces
+    in front of each line, which Python 3.12 leaves in and the AI would pay for."""
 
     @wraps(tool)
     def run(*args: P.args, **kwargs: P.kwargs) -> R:
@@ -154,6 +156,7 @@ def _plain[**P, R](tool: Callable[P, R]) -> Callable[P, R]:
         except NightEditorError as error:
             raise ToolError(str(error)) from error
 
+    run.__doc__ = cleandoc(tool.__doc__ or "")
     return run
 
 

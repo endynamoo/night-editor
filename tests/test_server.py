@@ -114,6 +114,7 @@ async def test_it_stays_small(client: Client, office: Office) -> None:
     """All of this is read by the AI, and paid for in tokens: about one for four characters."""
     tools = [t.model_dump_json(by_alias=True, exclude_none=True) for t in (await client.list_tools()).tools]
     assert sum(map(len, tools)) + len(client.instructions or "") < 10_000
+    assert not any("\\n    " in t for t in tools), "nobody pays for the spaces of our source code"
 
     office.desk.answer = Answer.YES
     office.site.videos[FILM]["snippet"]["description"] = "\n".join(f"A line that stays, number {i}" for i in range(150))
