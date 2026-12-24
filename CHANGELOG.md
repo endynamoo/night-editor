@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1 (2026-12-24)
+
+- Python 3.12 or newer. The video library that still runs on 3.11 comes with an older FFmpeg.
+- A research note on walling off what a program does not need: [docs/WALLS.md](docs/WALLS.md).
+
 ## 0.2.0 (2026-12-24)
 
 - **Pictures:** `thumbnail_set`, with the old and the new one side by side.

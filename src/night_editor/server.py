@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import asdict
 from datetime import date
 from functools import wraps
-from typing import Annotated, Any, Final, Literal, ParamSpec, TypeVar
+from typing import Annotated, Any, Final, Literal
 
 from anyio import from_thread
 from mcp.server import MCPServer
@@ -109,11 +109,8 @@ Category = Literal[
     "Nonprofits & Activism",
 ]
 
-P = ParamSpec("P")
-R = TypeVar("R")
 
-
-def _plain(tool: Callable[P, R]) -> Callable[P, R]:
+def _plain[**P, R](tool: Callable[P, R]) -> Callable[P, R]:
     """Our own errors, as sentences the model can act on. Any other stays inside."""
 
     @wraps(tool)

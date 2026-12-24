@@ -46,6 +46,10 @@ A separate program (`projector.py`) reads the file and hands over nothing but co
 times three. Files like these are what decoders are attacked with, so the window, which can say "Yes", never loads one; a test holds it to that. The format
 is given and the decoder gets an open file instead of a name, so nothing in a file can make it open another.
 
+## What is not needed is not there
+
+Whole parts of our libraries are walled off. Why, and how to do it elsewhere, is a note of its own: [WALLS.md](WALLS.md).
+
 ## What the first real changes taught
 
 Each of these was found on a real channel, not by a test, and is a test now:

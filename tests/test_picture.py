@@ -292,37 +292,32 @@ def test_a_slow_picture_does_not_hold_up_the_others(
 
 
 PROGRAMS = ("night_editor.server", "night_editor.window", "night_editor.projector", "night_editor.picture")
-ATTACK = """
+TRY = """
 import sys
 sys.path.insert(0, {src!r})
 import {program}
-from PIL import Image
-try:
-    from PIL import ImageMath
-except ImportError:
-    print("walled off")
-else:
-    a, b = Image.new("I", (1, 1), -2147483648), Image.new("I", (1, 1), -1)
-    ImageMath.lambda_eval(lambda args: args["a"] % args["b"], a=a, b=b)
+import PIL.Image
+for name in {names!r}:
+    try:
+        __import__(name)
+    except ImportError:
+        continue
+    raise SystemExit(name + " can be loaded")
 """
 
 
 @pytest.mark.parametrize("program", PROGRAMS)
-def test_a_part_with_a_known_hole_cannot_be_loaded(program: str) -> None:
-    """CVE-2026-137940, as it was published: it crashes a program that has that part of Pillow."""
+def test_what_is_walled_off_cannot_be_loaded(program: str) -> None:
+    """In a program of its own, as it is started: in here another test may have loaded it before."""
     src = str(Path(night_editor.__file__).parent.parent)
-    done = subprocess.run(
-        [sys.executable, "-I", "-c", ATTACK.format(src=src, program=program)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert (done.returncode, done.stdout.strip()) == (0, "walled off"), done.stderr
+    code = TRY.format(src=src, program=program, names=night_editor.WALLED_OFF)
+    done = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, check=False)
+    assert done.returncode == 0, done.stderr
 
 
 @pytest.mark.parametrize("name", ["x.tif", "x.png"])
-def test_the_file_that_attack_needs_is_no_picture_here(office: Office, tmp_path: Path, name: str) -> None:
-    Image.new("I", (1280, 720), -2147483648).save(tmp_path / name, "TIFF")
+def test_a_kind_of_picture_nobody_needs_is_none_here(office: Office, tmp_path: Path, name: str) -> None:
+    Image.new("RGB", (1280, 720), "orange").save(tmp_path / name, "TIFF")
     with pytest.raises(PictureError, match="not a PNG, JPEG or WebP"):
         set_it(office, tmp_path / name)
 

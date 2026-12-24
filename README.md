@@ -76,7 +76,7 @@ uv run night-editor demo
 ```
 
 You need [uv](https://docs.astral.sh/uv/). It brings a Python that can open windows (`--managed-python` below); the ones of Homebrew and of many Linux
-systems cannot. Python 3.11 to 3.14 all work, but not the "free-threaded" ones on Windows.
+systems cannot. Python 3.12 to 3.14 all work, but not the "free-threaded" ones on Windows.
 
 ## Use it
 
