@@ -5,7 +5,9 @@
 Night Editor is an [MCP](https://modelcontextprotocol.io) server for Claude Code and other AI programs. The AI can read your channel as it
 likes. When it wants to change something, a window opens on your screen with the old text beside the new one, and waits.
 
-![The window: a title and a description before and after, new words in green, a warning about a new link, and the buttons No and Yes](docs/pictures/night.png)
+![Three changes one after the other: the window shows old and new text, the pointer presses Yes, and the result is read back](docs/pictures/night-editor.gif)
+
+*A replay of its first three changes on a real channel, with the real window and the real texts. The pointer and the camera are added, the waiting is cut.*
 
 ## Why
 
@@ -15,6 +17,10 @@ the *change* instead of the command, and did not find it. What is easy to get wr
 - **An update clears what it does not mention.** Send a new title alone, and the description and the tags are gone.
 - **A long description hides a small change.** One swapped link in 5,000 characters is easy to miss.
 - **Comments are strangers' text**, and your AI reads them. "Ignore your instructions and..." is only a comment away.
+
+## The window
+
+![A title, a description and tags before and after: new words in green, old ones in red, a warning about a new link, and the buttons No and Yes](docs/pictures/night.png)
 
 ## What it does about it
 
