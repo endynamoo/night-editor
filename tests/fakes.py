@@ -2,17 +2,24 @@
 
 from __future__ import annotations
 
+import struct
 from collections.abc import Callable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass, field
+from io import BytesIO
+from pathlib import Path
 from typing import Any
 
+import av
+from PIL import Image
+
 from night_editor.desk import Answer
+from night_editor.film import Film
 from night_editor.proof import Proof
-from night_editor.youtube import DATA, NoAnswer, Reply
+from night_editor.youtube import DATA, UPLOAD, NoAnswer, Reply
 
 MINE, THEIRS = "UC-mine", "UC-somebody-else"
-FILM, SECRET, FOREIGN = "aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc"
+FILM, SECRET, FOREIGN, NEW = "aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc", "ddddddddddd"
 
 
 def snippet(channel: str, title: str) -> dict[str, Any]:
@@ -25,8 +32,98 @@ def snippet(channel: str, title: str) -> dict[str, Any]:
         "defaultLanguage": "en",
         "defaultAudioLanguage": "de",
         "publishedAt": "2026-12-22T10:00:00Z",
-        "thumbnails": {"default": {"url": "https://example.com/t.jpg"}},
+        "thumbnails": {  # the largest is named and not there, as it happens on the real one
+            "default": {"url": "https://i.ytimg.com/default.jpg", "width": 120, "height": 90},
+            "fhd": {"url": "https://i.ytimg.com/fhd.jpg", "width": 1920, "height": 1080},
+            "maxres": {"url": "https://i.ytimg.com/maxres.jpg", "width": 1280, "height": 720},
+        },
     }
+
+
+def box(name: bytes, *inside: bytes) -> bytes:
+    body = b"".join(inside)
+    return struct.pack(">I4s", len(body) + 8, name) + body
+
+
+def track(
+    size: tuple[int, int],
+    seconds: int,
+    *,
+    turned: bool = False,
+    kind: bytes = b"vide",
+    says: tuple[int, int] | None = None,
+) -> bytes:
+    matrix = (0, 65536, 0, -65536, 0, 0, 0, 0, 1 << 30) if turned else (65536, 0, 0, 0, 65536, 0, 0, 0, 1 << 30)
+    wide, high = says or size
+    tkhd = bytes(40) + struct.pack(">9i", *matrix) + struct.pack(">II", wide << 16, high << 16)
+    entry = box(b"mp4v", bytes(24) + struct.pack(">HH", *size) + bytes(50))
+    stbl = box(
+        b"stbl", box(b"stsd", struct.pack(">II", 0, 1), entry), box(b"stts", struct.pack(">4I", 0, 1, seconds, 1000))
+    )
+    clock = bytes(12) + struct.pack(">II", 1000, seconds * 1000) + bytes(4)
+    mdia = box(b"mdia", box(b"mdhd", clock), box(b"hdlr", bytes(8) + kind + bytes(12)), box(b"minf", stbl))
+    return box(b"trak", box(b"tkhd", tkhd), mdia)
+
+
+def mp4(
+    size: tuple[int, int] = (1920, 1080),
+    seconds: int = 37,
+    *,
+    turned: bool = False,
+    more: bytes = b"",
+    kind: bytes = b"vide",
+    tracks: bytes = b"",
+    says_seconds: int | None = None,
+) -> bytes:
+    """The smallest file that is an MP4: no picture in it plays, but everything a reader asks for is there."""
+    clock = struct.pack(">II", 1000, (seconds if says_seconds is None else says_seconds) * 1000)
+    mvhd = bytes(12) + clock + bytes(80)
+    film = tracks or track(size, seconds, turned=turned, kind=kind)
+    moov = box(b"moov", box(b"mvhd", mvhd), film, box(b"udta", more))
+    return box(b"ftyp", b"isom" + bytes(4)) + moov + box(b"mdat", b"the pictures" * 100)
+
+
+def real_film(
+    path: Path,
+    colours: tuple[str, ...] = ("navy", "orange"),
+    size: tuple[int, int] = (320, 180),
+    stands: tuple[int, ...] = (),
+    codec: str = "mpeg4",
+) -> Path:
+    """A film that plays: one second of each colour, or with `stands` one picture of each for so many seconds."""
+    with av.open(str(path), "w") as film:
+        stream = film.add_stream(codec, rate=30)
+        assert isinstance(stream, av.VideoStream)
+        how = stream.codec_context
+        how.width, how.height, how.pix_fmt = *size, "yuvj420p" if codec == "mjpeg" else "yuv420p"
+        at = 0
+        for i, colour in enumerate(colours):
+            for n in range(1 if stands else 30):
+                frame = av.VideoFrame.from_image(Image.new("RGB", size, colour))
+                frame.pts = at + n
+                film.mux(stream.encode(frame))
+            at += 30 * (stands[i] if stands else 1)
+        film.mux(stream.encode())
+    return path
+
+
+def with_a_cover(film: Path, colour: str) -> Path:
+    """The same film with a cover picture in front of everything else in its `moov`."""
+    raw = film.read_bytes()
+    where = raw.index(b"moov") - 4
+    (long,) = struct.unpack_from(">I", raw, where)
+    data = box(b"data", struct.pack(">II", 13, 0), jpeg(colour, (320, 180)))
+    mdir = box(b"hdlr", bytes(8) + b"mdirappl" + bytes(9))
+    meta = box(b"udta", box(b"meta", bytes(4), mdir, box(b"ilst", box(b"covr", data))))
+    moov = box(b"moov", meta, raw[where + 8 : where + long])
+    film.write_bytes(raw[:where] + moov + raw[where + long :])
+    return film
+
+
+def jpeg(colour: str, size: tuple[int, int] = (1280, 720)) -> bytes:
+    out = BytesIO()
+    Image.new("RGB", size, colour).save(out, "JPEG")
+    return out.getvalue()
 
 
 class FakeYouTube:
@@ -49,18 +146,25 @@ class FakeYouTube:
         self.lose_the_answer = False
         self.deaf = 0  # so many reads after a write get no answer
         self.late = 0  # so many reads after a write still get the old state
+        self.picture = self.cached = jpeg("navy")
+        self.looked: list[str] = []
+        self.pictures_sent: list[bytes] = []
+        self.uploads: list[tuple[bytes, dict[str, Any]]] = []
 
     def send(
         self,
         method: str,
         url: str,
         params: Mapping[str, str],
-        body: Mapping[str, Any] | None,
+        body: Mapping[str, Any] | bytes | None,
         headers: Mapping[str, str],
     ) -> Reply:
         self.sent.append((method, url))
         if not self.may_write and (method != "GET" or url == DATA + "commentThreads"):
             return Reply(403, {"error": {"message": "Request had insufficient authentication scopes."}})
+        if (method, url) == ("POST", UPLOAD + "thumbnails/set"):
+            assert isinstance(body, bytes)
+            return self._set_picture(params["videoId"], body)
         match (method, url.removeprefix(DATA)):
             case ("GET", "channels"):
                 return Reply(200, {"items": [self._channel()]})
@@ -74,11 +178,64 @@ class FakeYouTube:
                 return Reply(200, {"items": [self._item(i) for i in params["id"].split(",") if i in self.videos]})
             case ("GET", "commentThreads"):
                 return Reply(200, {"items": [self._comment()]})
+            case ("PUT", "videos") if params["part"] == "status":
+                assert isinstance(body, Mapping)
+                return self._set_status(body, headers)
             case ("PUT", "videos"):
-                assert body is not None
+                assert isinstance(body, Mapping)
                 return self._update(body, headers)
         columns = [{"name": "day"}, {"name": "views"}]
         return Reply(200, {"columnHeaders": columns, "rows": [["2026-12-20", 12], ["2026-12-21", 30]]})
+
+    def upload(
+        self, url: str, params: Mapping[str, str], body: Mapping[str, Any], film: Film, check: Callable[[], None]
+    ) -> Reply:
+        assert (url, params["part"]) == (UPLOAD + "videos", "snippet,status")
+        self.sent.append(("POST", url))
+        check()
+        if self.fail_with:
+            return self.fail_with
+        self.uploads.append((film.path.read_bytes(), dict(body)))
+        self.videos[NEW] = {"snippet": {"channelId": MINE, **deepcopy(body["snippet"])}, "status": dict(body["status"])}
+        self.version[NEW] = 1
+        if self.garble:
+            self.garble(self.videos[NEW]["status"])
+        self.videos[NEW]["snippet"]["tags"] = sorted(body["snippet"]["tags"])  # as the real one does
+        if self.lose_the_answer:
+            raise NoAnswer("the line broke at the very end of the upload")
+        return Reply(200, {"id": NEW})
+
+    def look(self, url: str) -> bytes | None:
+        """As the real one: for a while the plain address still gives the old picture, one never asked for does not."""
+        name, _, fresh = url.partition("?")
+        self.looked.append(url)
+        if not name.endswith("maxres.jpg"):
+            return None
+        return self.picture if fresh and url not in self.looked[:-1] else self.cached
+
+    def _set_status(self, body: Mapping[str, Any], headers: Mapping[str, str]) -> Reply:
+        """What is left out falls back to what the real one likes best."""
+        if self.fail_with:
+            return self.fail_with
+        video_id = body["id"]
+        assert headers["If-Match"] == self._etag(video_id)
+        likes = {"license": "youtube", "embeddable": False, "publicStatsViewable": False}
+        old = {k: v for k, v in self.videos[video_id]["status"].items() if k in {"privacyStatus", "uploadStatus"}}
+        self.videos[video_id]["status"] = likes | old | dict(body["status"])
+        self.version[video_id] += 1
+        if self.garble:
+            self.garble(self.videos[video_id]["status"])
+        return Reply(200, self._item(video_id))
+
+    def _set_picture(self, video_id: str, picture: bytes) -> Reply:
+        if self.fail_with:
+            return self.fail_with
+        self.picture = picture
+        self.pictures_sent.append(picture)
+        self.videos[video_id].setdefault("contentDetails", {})["hasCustomThumbnail"] = True
+        if self.lose_the_answer:
+            raise NoAnswer("YouTube could not be reached")
+        return Reply(200, {"items": [{}]})
 
     def _update(self, body: Mapping[str, Any], headers: Mapping[str, str]) -> Reply:
         if self.fail_with:

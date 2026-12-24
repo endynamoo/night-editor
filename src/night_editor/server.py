@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import asdict
 from datetime import date
 from functools import wraps
-from typing import Annotated, Any, Final, ParamSpec, TypeVar
+from typing import Annotated, Any, Final, Literal, ParamSpec, TypeVar
 
 from anyio import from_thread
 from mcp.server import MCPServer
@@ -16,11 +16,11 @@ from pydantic import BaseModel, Field
 
 from night_editor import __version__
 from night_editor.archive import Cutting
-from night_editor.editor import REASON_MOST, SWAPS_MOST, Done, Editor, Swap
+from night_editor.editor import REASON_MOST, SWAPS_MOST, VIDEOS_MOST, Done, Editor, Swap
 from night_editor.errors import NightEditorError
 from night_editor.ledger import LedgerBroken
 from night_editor.text import side_by_side
-from night_editor.youtube import DESCRIPTION_MOST, Video
+from night_editor.youtube import DESCRIPTION_MOST, Video, VideoText
 
 INSTRUCTIONS: Final = """\
 Night Editor works on the user's own YouTube channel. Reading is free. Every change opens a window on the user's
@@ -90,6 +90,24 @@ def _change(cutting: Cutting) -> dict[str, Any]:
         changed[field] = {"before": before, "after": after}
     return {"id": cutting.id, "at": cutting.at, "video_id": cutting.video_id, "changed": changed}
 
+
+Category = Literal[
+    "Film & Animation",
+    "Autos & Vehicles",
+    "Music",
+    "Pets & Animals",
+    "Sports",
+    "Travel & Events",
+    "Gaming",
+    "People & Blogs",
+    "Comedy",
+    "Entertainment",
+    "News & Politics",
+    "Howto & Style",
+    "Education",
+    "Science & Technology",
+    "Nonprofits & Activism",
+]
 
 P = ParamSpec("P")
 R = TypeVar("R")
@@ -177,6 +195,56 @@ def build(editor: Editor, today: Callable[[], date] = date.today) -> MCPServer:
         )
         return _done(done)
 
+    @server.tool(title="Change a video's picture", annotations=_CHANGE)
+    @_plain
+    def thumbnail_set(
+        video_id: VideoId,
+        file: Annotated[str, Field(description="The whole path of a PNG, JPEG or WebP on this computer, best 16:9")],
+        reason: Reason,
+    ) -> dict[str, Any]:
+        """Gives a video another picture (thumbnail), a Short too. The user sees the old and the new one and decides."""
+        return _done(editor.set_picture(video_id, file, reason, from_thread.check_cancelled))
+
+    @server.tool(title="Upload a video", annotations=_CHANGE)
+    @_plain
+    def video_upload(
+        file: Annotated[str, Field(description="The whole path of an MP4 or MOV on this computer")],
+        title: str,
+        reason: Reason,
+        description: str = "",
+        tags: Annotated[list[str] | None, Field(description="Single words or short phrases")] = None,
+        category: Annotated[Category | None, Field(description="Without it that of the newest video")] = None,
+        made_for_kids: bool = False,
+    ) -> dict[str, Any]:
+        """Uploads a file as a new video. It is always private: nobody but the user can see it. The user sees the file,
+        title, description and tags first and decides. A large file takes minutes."""
+        text = VideoText(title, description, tuple(tags or ()))
+        check = from_thread.check_cancelled
+        return _done(editor.upload(file, text, reason, check, for_kids=made_for_kids, category=category))
+
+    @server.tool(title="Who can see a video", annotations=_CHANGE)
+    @_plain
+    def video_visibility(
+        video_id: VideoId,
+        visibility: Literal["public", "unlisted", "private"],
+        reason: Reason,
+        at: Annotated[
+            str, Field(description="Only with public: go public then, by the user's clock, like 2026-12-31T18:00")
+        ] = "",
+    ) -> dict[str, Any]:
+        """Makes a video public, now or at a time, or unlisted or private. The user is asked."""
+        return _done(editor.set_visibility(video_id, visibility, at, reason, from_thread.check_cancelled))
+
+    @server.tool(title="Change the category", annotations=_CHANGE)
+    @_plain
+    def video_category(
+        video_ids: Annotated[list[VideoId], Field(min_length=1, max_length=VIDEOS_MOST)],
+        category: Category,
+        reason: Reason,
+    ) -> dict[str, Any]:
+        """Puts one or many videos into a category. The user is asked once, with the whole list."""
+        return _done(editor.set_category(tuple(video_ids), category, reason, from_thread.check_cancelled))
+
     @server.tool(title="Changes so far", annotations=_READ)
     @_plain
     def changes(many: Annotated[int, Field(ge=1, le=50)] = 10) -> list[dict[str, Any]]:
@@ -189,7 +257,7 @@ def build(editor: Editor, today: Callable[[], date] = date.today) -> MCPServer:
         reason: Reason,
         change_id: Annotated[str | None, Field(description="From `changes`; without it the last one")] = None,
     ) -> dict[str, Any]:
-        """Puts back the words a change replaced. The user is asked, as for any change."""
+        """Puts back the words or the picture a change replaced. The user is asked, as for any change."""
         return _done(editor.undo(change_id, reason, from_thread.check_cancelled))
 
     return server

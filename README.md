@@ -39,17 +39,31 @@ What is easy to get wrong with YouTube in particular:
 | **New and missing links are called out** | So are names with look-alike letters, and hidden characters are written out: `⟨U+200B⟩` |
 | **"Yes" has to be earned** | It wakes up only when every change has been on your screen. Enter, Escape and silence mean No |
 | **What you saw is what is sent** | If the video changed while you were reading, nothing is written |
-| **Nothing gets lost** | All fields are sent back whole, the result is read back and compared, and every change can be undone |
+| **Nothing gets lost** | All fields are sent back whole, the result is read back and compared, and every change but an upload can be undone |
 | **A no stays a no** | The same words are not asked again that day, and the questions of a day have a limit |
-| **It cannot delete** | Every request goes through one list of allowed calls. There is no delete on it |
+| **It cannot delete** | Every request with your permission goes through one list of allowed calls. There is no delete on it |
 | **It keeps a log** | Of every question and answer. Each line carries the hash of the one before, and if the log is broken, nothing more is changed |
 | **It never sees your password** | You sign in at Google. Permissions stay in your system's own store, and no tool can show them |
 
 ## The tools
 
-`channel`, `videos`, `video`, `stats`, `comments` and `changes` only read. `video_edit` changes title, description and tags, `undo` takes a
-change back, and both ask you. (For `comments` YouTube wants the permission to change things, although they are only read. Without it, everything
-else still works.) That is all for now. [What comes next](#what-comes-next).
+| Only reading | |
+|---|---|
+| `channel`, `videos`, `video` | Names, words, numbers |
+| `stats` | Views, minutes and subscribers day by day |
+| `comments` | YouTube wants the permission to change things for these, although they are only read |
+| `changes` | What was changed here |
+
+| Each one asks you | |
+|---|---|
+| `video_edit` | Title, description, tags |
+| `thumbnail_set` | The picture, a Short's too. You see the old and the new one, cut as YouTube will cut it |
+| `video_upload` | A new video, **always private**. It plays in the window, beside its title, description and tags |
+| `video_visibility` | Public, unlisted or private, now or at a time. A question of its own, so that nothing goes public by the way |
+| `video_category` | One or many videos in one question |
+| `undo` | Takes a change back. An upload it cannot: there is no delete in here |
+
+[What comes next](#what-comes-next).
 
 ## Try the window
 
@@ -91,8 +105,8 @@ permissions.
 
 | | Tokens |
 |---|---|
-| **Being there, in a session where you do not use it** (Claude Code loads the tools only when it needs them) | **391** |
-| All eight tools, in a program that always loads everything | 2,596 |
+| **Being there, in a session where you do not use it** (Claude Code loads the tools only when it needs them) | **450** |
+| All twelve tools, in a program that always loads everything | 3,979 |
 | Reading a video with a description of 2,000 characters | about 1,000 |
 | The ten newest videos with their numbers | about 860 |
 | 28 days of statistics | about 460 |
@@ -133,8 +147,7 @@ uv run pytest -m window   # opens real windows for a moment
 
 ## What comes next
 
-Thumbnails and playlists, then uploads (always private first) and publishing as a step of its own, then answers to comments. Each with the same
-window. Deleting is not planned.
+Playlists, then answers to comments. Each with the same window. Deleting is not planned.
 
 ## Licence
 

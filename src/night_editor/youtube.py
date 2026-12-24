@@ -5,21 +5,25 @@ Every request goes through `YouTube._call`, which knows a short list of what may
 
 from __future__ import annotations
 
+import re
+import secrets
 import unicodedata
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from typing import Any, Final, Protocol, Self
 
 from night_editor.errors import NightEditorError
+from night_editor.film import Film
 
 DATA: Final = "https://youtube.googleapis.com/youtube/v3/"
+UPLOAD: Final = "https://youtube.googleapis.com/upload/youtube/v3/"
 ANALYTICS: Final = "https://youtubeanalytics.googleapis.com/v2/"
 
 _READS: Final = frozenset({DATA + "channels", DATA + "videos", DATA + "playlistItems", ANALYTICS + "reports"})
 # YouTube wants the permission to change things for this one, even though it only reads.
 _READS_WITH_WRITE: Final = frozenset({DATA + "commentThreads"})
-_WRITES: Final = frozenset({("PUT", DATA + "videos")})
+_WRITES: Final = frozenset({("PUT", DATA + "videos"), ("POST", UPLOAD + "thumbnails/set"), ("POST", UPLOAD + "videos")})
 
 _COMMENTS_NEED_MORE: Final = (
     "YouTube shows comments only to programs that may also change the channel. If the user wants that, they can allow "
@@ -29,6 +33,24 @@ _COMMENTS_NEED_MORE: Final = (
 TITLE_MOST: Final = 100
 DESCRIPTION_MOST: Final = 5000
 TAGS_MOST: Final = 500
+CATEGORIES: Final = {
+    "1": "Film & Animation",
+    "2": "Autos & Vehicles",
+    "10": "Music",
+    "15": "Pets & Animals",
+    "17": "Sports",
+    "19": "Travel & Events",
+    "20": "Gaming",
+    "22": "People & Blogs",
+    "23": "Comedy",
+    "24": "Entertainment",
+    "25": "News & Politics",
+    "26": "Howto & Style",
+    "27": "Education",
+    "28": "Science & Technology",
+    "29": "Nonprofits & Activism",
+}
+SHORT_MOST: Final = 180  # seconds
 
 
 class YouTubeError(NightEditorError):
@@ -50,16 +72,22 @@ class Reply:
 
 
 class Transport(Protocol):
-    """Sends one request with one of the user's two permissions."""
+    """Sends one request with one of the user's two permissions. A `body` of bytes is a file, any other is JSON."""
 
     def send(
         self,
         method: str,
         url: str,
         params: Mapping[str, str],
-        body: Mapping[str, Any] | None,
+        body: Mapping[str, Any] | bytes | None,
         headers: Mapping[str, str],
     ) -> Reply: ...
+
+    def upload(
+        self, url: str, params: Mapping[str, str], body: Mapping[str, Any], film: Film, check: Callable[[], None]
+    ) -> Reply:
+        """Sends a whole file, and its last piece only if it is still the one that was looked at. `NoAnswer` only if
+        that last piece may have arrived: without it there is no video."""
 
 
 _CONTROL: Final = {"Cc", "Zl", "Zp", "Cs"}
@@ -72,6 +100,8 @@ def tags_length(tags: tuple[str, ...]) -> int:
 
 # What an update of `snippet` writes. YouTube clears what is left out, so all of it is sent back each time.
 _KEPT: Final = ("categoryId", "defaultLanguage", "defaultAudioLanguage")
+# The same for an update of `status`: left out, these fall back to what YouTube likes best.
+_SETTINGS: Final = ("license", "embeddable", "publicStatsViewable")
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,6 +128,10 @@ class VideoText:
     @property
     def words(self) -> tuple[str, str, tuple[str, ...]]:
         return self.title, self.description, self.tags
+
+    def reads_as(self, other: VideoText) -> bool:
+        """YouTube keeps the tags in an order of its own."""
+        return replace(self, tags=tuple(sorted(self.tags))) == replace(other, tags=tuple(sorted(other.tags)))
 
     @property
     def spoken(self) -> str:
@@ -146,6 +180,12 @@ class Video:
     views: int
     likes: int
     comments: int
+    processed: bool = True
+    own_picture: bool = False
+    short: bool = False
+    pictures: tuple[str, ...] = ()  # where its picture can be seen, the best first
+    goes_public: str = ""  # when, if that is planned
+    settings: Mapping[str, Any] = field(default_factory=dict)
 
     @property
     def url(self) -> str:
@@ -164,7 +204,30 @@ class Video:
             views=int(n.get("viewCount", 0)),
             likes=int(n.get("likeCount", 0)),
             comments=int(n.get("commentCount", 0)),
+            processed=item.get("status", {}).get("uploadStatus", "processed") == "processed",
+            own_picture=bool(item.get("contentDetails", {}).get("hasCustomThumbnail")),
+            short=_is_short(item),
+            pictures=_pictures(s.get("thumbnails", {})),
+            goes_public=item.get("status", {}).get("publishAt", ""),
+            settings={k: v for k, v in item.get("status", {}).items() if k in _SETTINGS},
         )
+
+
+def _is_short(item: Mapping[str, Any]) -> bool:
+    """YouTube does not say it in one word: upright or square, and three minutes at the most."""
+    player = item.get("player", {})
+    wide, high = int(player.get("embedWidth", 0)), int(player.get("embedHeight", 0))
+    long = re.fullmatch(r"PT(?:(\d+)M)?(?:(\d+)S)?", item.get("contentDetails", {}).get("duration", ""))
+    return long is not None and 0 < wide <= high and int(long[1] or 0) * 60 + int(long[2] or 0) <= SHORT_MOST
+
+
+def _pictures(sizes: Mapping[str, Mapping[str, Any]]) -> tuple[str, ...]:
+    """The upright one of a Short first, then the largest."""
+
+    def rank(name: str) -> tuple[bool, int]:
+        return name == "shortsAspectRatio", int(sizes[name].get("width", 0)) * int(sizes[name].get("height", 0))
+
+    return tuple(sizes[name]["url"] for name in sorted(sizes, key=rank, reverse=True))
 
 
 @dataclass(frozen=True, slots=True)
@@ -189,9 +252,12 @@ class Comment:
 class YouTube:
     """The user's own channel. `write` is there only once the user has allowed it."""
 
-    def __init__(self, read: Transport, write: Transport | None = None) -> None:
+    def __init__(
+        self, read: Transport, write: Transport | None = None, look: Callable[[str], bytes | None] = lambda _: None
+    ) -> None:
         self._read = read
         self._write = write
+        self._look = look  # fetches a picture everybody may see, without any permission
         self._mine: Channel | None = None
 
     @property
@@ -203,22 +269,27 @@ class YouTube:
         method: str,
         url: str,
         params: Mapping[str, str],
-        body: Mapping[str, Any] | None = None,
+        body: Mapping[str, Any] | bytes | None = None,
         headers: Mapping[str, str] | None = None,
     ) -> Mapping[str, Any]:
+        return self._judged(self._line_for(method, url).send(method, url, params, body, headers or {}))
+
+    def _line_for(self, method: str, url: str) -> Transport:
+        """The permission a request may use, if it is one that may be made at all."""
         if method == "GET" and url in _READS:
-            transport = self._read
-        elif method == "GET" and url in _READS_WITH_WRITE:
+            return self._read
+        if method == "GET" and url in _READS_WITH_WRITE:
             if self._write is None:
                 raise YouTubeError(_COMMENTS_NEED_MORE)
-            transport = self._write
-        elif (method, url) in _WRITES:
+            return self._write
+        if (method, url) in _WRITES:
             if self._write is None:
                 raise YouTubeError("this computer may only read the channel")
-            transport = self._write
-        else:
-            raise YouTubeError(f"{method} of this kind is not something Night Editor does")
-        reply = transport.send(method, url, params, body, headers or {})
+            return self._write
+        raise YouTubeError(f"{method} of this kind is not something Night Editor does")
+
+    @staticmethod
+    def _judged(reply: Reply) -> Mapping[str, Any]:
         if reply.status == 412:  # noqa: PLR2004  (If-Match: somebody else was faster)
             raise ChangedMeanwhile("the video was changed by somebody else in the meantime; nothing was written")
         if not 200 <= reply.status < 300:  # noqa: PLR2004
@@ -262,16 +333,34 @@ class YouTube:
         return self._videos(ids) if ids else []
 
     def _videos(self, ids: list[str]) -> list[Video]:
-        got = self._call("GET", DATA + "videos", {"part": "snippet,status,statistics", "id": ",".join(ids)})
+        got = self._call(
+            "GET",
+            DATA + "videos",
+            {"part": "snippet,status,statistics,contentDetails,player", "id": ",".join(ids), "maxHeight": "720"},
+        )
         by_id = {i["id"]: Video.from_item(i) for i in got.get("items", [])}
         return [by_id[i] for i in ids if i in by_id]
 
     def video(self, video_id: str) -> Video:
         """One of the user's own videos."""
-        found = self._videos([video_id])
-        if not found or found[0].channel_id != self._own().id:
+        return self.some([video_id])[0]
+
+    def some(self, ids: list[str]) -> list[Video]:
+        """Several of them, or none if one is not the user's."""
+        found = self._videos(ids)
+        if len(found) != len(ids) or any(v.channel_id != self._own().id for v in found):
             raise YouTubeError("there is no such video on this channel")
-        return found[0]
+        return found
+
+    def picture(self, video: Video) -> bytes:
+        """The picture a video has now. YouTube names some sizes that are not there, so the first that is.
+
+        For two hours after a change the plain address still gives the old one. One nobody has asked for yet does not.
+        """
+        for url in video.pictures:
+            if data := self._look(url if "?" in url else f"{url}?fresh={secrets.token_hex(8)}"):
+                return data
+        raise YouTubeError("the picture the video has now could not be read")
 
     def comments(self, video_id: str, many: int) -> list[Comment]:
         page = self._call(
@@ -318,7 +407,33 @@ class YouTube:
 
     # --- Writing ---------------------------------------------------------------------------------------------------
 
-    def write_text(self, video: Video, text: VideoText) -> None:
+    def write_text(self, video: Video, text: VideoText) -> str:
         """Replaces the words of `video`, if it is still the one that was read."""
         headers = {"If-Match": video.etag} if video.etag else {}
         self._call("PUT", DATA + "videos", {"part": "snippet"}, {"id": video.id, "snippet": text.to_snippet()}, headers)
+        return video.id
+
+    def write_visibility(self, video: Video, privacy: str, at: str) -> str:
+        """Who may see it. With `at` it stays private until then and is public from then on."""
+        status = {**video.settings, "privacyStatus": privacy} | ({"publishAt": at} if at else {})
+        headers = {"If-Match": video.etag} if video.etag else {}
+        self._call("PUT", DATA + "videos", {"part": "status"}, {"id": video.id, "status": status}, headers)
+        return video.id
+
+    def write_picture(self, video: Video, jpeg: bytes) -> str:
+        params = {"videoId": video.id, "uploadType": "media"}
+        self._call("POST", UPLOAD + "thumbnails/set", params, jpeg, {"Content-Type": "image/jpeg"})
+        return video.id
+
+    def upload(self, film: Film, text: VideoText, *, for_kids: bool, check: Callable[[], None]) -> str:
+        """A new video, private in any case, and its id."""
+        url = UPLOAD + "videos"
+        body = {
+            "snippet": text.to_snippet(),
+            "status": {"privacyStatus": "private", "selfDeclaredMadeForKids": for_kids},
+        }
+        params = {"uploadType": "resumable", "part": "snippet,status"}
+        made = self._judged(self._line_for("POST", url).upload(url, params, body, film, check))
+        if not (video_id := str(made.get("id", ""))):
+            raise NoAnswer("YouTube took the file and did not name the video")
+        return video_id

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "night-editor"
-version = "0.1.1"
+version = "0.2.0"
 description = "An MCP server for YouTube that asks you before every change, in a window your AI cannot answer."
 readme = "README.md"
 license = "MIT"
@@ -29,6 +29,8 @@ dependencies = [
     "keyring>=25",
     "platformdirs>=4.3",
     "filelock>=3.18",
+    "pillow>=12",
+    "av>=18",
 ]
 
 [project.scripts]

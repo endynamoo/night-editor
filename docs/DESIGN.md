@@ -40,6 +40,21 @@ typed into another window should not. And "Yes" sleeps until each change has bee
 them has left a trace in the log, and "not asked again after a no" is worth nothing. Whoever holds the turn makes all others wait, so everything that can take
 long is refused or bounded before. And only eight calls may wait at once: each takes a thread, and without one left nobody could read.
 
+## The video in the window
+
+A separate program (`projector.py`) reads the file and hands over nothing but coloured points: number, time, and as many bytes as the picture has points
+times three. Files like these are what decoders are attacked with, so the window, which can say "Yes", never loads one; a test holds it to that. The format
+is given and the decoder gets an open file instead of a name, so nothing in a file can make it open another.
+
+## What the first real changes taught
+
+Each of these was found on a real channel, not by a test, and is a test now:
+
+- YouTube fills in a spoken language when none is named. We name it, and the window shows it.
+- Of a Short's picture it shows only the middle. We cut it ourselves, before the question.
+- For two hours after a change, the plain address of a picture still gives the old one. We ask with a new suffix each time.
+- It sorts the tags. Their order is no deviation.
+
 ## Two permissions
 
 Reading and writing are two sign-ins with two tokens. The one for reading is never used to write, and a computer that only reads holds nothing

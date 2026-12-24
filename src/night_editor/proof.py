@@ -23,6 +23,37 @@ class Change:
     after: str
 
 
+@dataclass(frozen=True, slots=True)
+class Picture:
+    """A video's picture, as it is and as it would be: in base64 the very bytes that are kept and sent."""
+
+    before: str
+    after: str
+    about_before: str
+    about_after: str
+    remark: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class Moving:
+    """A video file on this computer that the window can show."""
+
+    file: str
+    sha256: str
+    width: int
+    height: int
+    seconds: int
+
+
+@dataclass(frozen=True, slots=True)
+class NewVideo:
+    """A file that would become a video. Then the changes have nothing before them."""
+
+    about: str
+    settings: str
+    remark: str = ""
+
+
 def _short(link: str) -> str:
     """A link as it really is, cut behind its name. A name that is too long itself is cut in the middle: whose it is
     stands at its end."""
@@ -47,8 +78,13 @@ class Proof:
     question: str
     target: str
     url: str
-    changes: tuple[Change, ...]
+    changes: tuple[Change, ...] = ()
     reason: str = ""
+    pictures: tuple[Picture, ...] = ()
+    video: NewVideo | None = None
+    still: str = ""  # the picture of the video it is about, in base64
+    moving: Moving | None = None  # or the video itself
+    words: str = ""  # what it says there now, where that is not what changes
 
     @property
     def fingerprint(self) -> str:
@@ -72,6 +108,8 @@ class Proof:
             said += [f"A new link in the {name} whose name can deceive: {_short(link)}" for link in odd[:ODD_SHOWN]]
             if len(odd) > ODD_SHOWN:
                 said.append(f"And {len(odd) - ODD_SHOWN} more new links like that")
+            if c.field == "Visibility" and "public" in c.after and not c.before.startswith("public:"):
+                said.append("Everyone will be able to see this video, and YouTube may tell your subscribers")
             if c.field == "Tags":
                 old, new = c.before.split("\n"), c.after.split("\n")
                 stay, stayed = [t for t in old if t in new], [t for t in new if t in old]
@@ -89,7 +127,8 @@ class Proof:
             fresh = (link for link in _only_in_the_first(c.after, c.before) if not is_odd(link))
             new += [f"New link in the {name}: {_short(link)}" for link in fresh]
             gone += [f"Link gone from the {name}: {_short(link)}" for link in _only_in_the_first(c.before, c.after)]
-        return (*new, *gone)
+        remarks = [p.remark for p in self.pictures] + ([self.video.remark] if self.video else [])
+        return (*filter(None, remarks), *new, *gone)
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), ensure_ascii=True)
@@ -102,4 +141,11 @@ class Proof:
             url=str(data["url"]),
             changes=tuple(Change(str(c["field"]), str(c["before"]), str(c["after"])) for c in data["changes"]),
             reason=str(data["reason"]),
+            pictures=tuple(Picture(**{str(k): str(v) for k, v in p.items()}) for p in data.get("pictures", ())),
+            still=str(data.get("still", "")),
+            words=str(data.get("words", "")),
+            moving=Moving(str(m["file"]), str(m["sha256"]), int(m["width"]), int(m["height"]), int(m["seconds"]))
+            if (m := data.get("moving"))
+            else None,
+            video=NewVideo(**{str(k): str(v) for k, v in film.items()}) if (film := data.get("video")) else None,
         )

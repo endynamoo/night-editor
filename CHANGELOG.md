@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.0 (2026-12-24)
+
+- **Pictures:** `thumbnail_set`, with the old and the new one side by side.
+- **Uploads:** `video_upload`, private in any case. The video moves in the window, with a bar to jump.
+- **Visibility:** `video_visibility`, now or at a time.
+- **Categories:** `video_category`, for many videos in one question.
+- `undo` knows all of these but the upload.
+- Reviewed before publishing; what was found is closed, and the attacks are tests.
+- A part of Pillow with a known hole (CVE-2026-137940), which nothing here needs, cannot be loaded any more.
+
 ## 0.1.1 (2026-12-24)
 
 - Smaller answers: `changes` shows only what differs (418 tokens instead of 3,696 for three changes), `stats` names its columns once, and an edit no longer

@@ -30,8 +30,10 @@ class Archive:
         self.folder = folder
         folder.mkdir(parents=True, exist_ok=True, mode=0o700)
 
-    def keep(self, video_id: str, before: dict[str, Any], after: dict[str, Any]) -> Cutting:
-        """On the disk, whole, before anything is changed on the channel."""
+    def keep(
+        self, video_id: str, before: dict[str, Any], after: dict[str, Any], picture: bytes | None = None
+    ) -> Cutting:
+        """On the disk, whole, before anything is changed on the channel. `picture`: the one from before."""
         now = datetime.now(UTC)
         cutting = Cutting(
             id=f"{now:%Y%m%d-%H%M%S}-{secrets.token_hex(3)}",
@@ -40,13 +42,22 @@ class Archive:
             before=before,
             after=after,
         )
-        half = self.folder / f"{cutting.id}.part"
-        with half.open("x", encoding="utf-8") as file:
-            json.dump(asdict(cutting), file, ensure_ascii=False, indent=2)
+        if picture is not None:
+            self._write(f"{cutting.id}.jpg", picture)
+        self._write(f"{cutting.id}.json", json.dumps(asdict(cutting), ensure_ascii=False, indent=2).encode())
+        return cutting
+
+    def _write(self, name: str, data: bytes) -> None:
+        half = self.folder / f"{name}.part"
+        with half.open("xb") as file:
+            file.write(data)
             file.flush()
             os.fsync(file.fileno())
-        half.replace(self.folder / f"{cutting.id}.json")
-        return cutting
+        half.replace(self.folder / name)
+
+    def picture(self, cutting: Cutting) -> bytes | None:
+        path = self.folder / f"{cutting.id}.jpg"
+        return path.read_bytes() if path.exists() else None
 
     def get(self, cutting_id: str) -> Cutting | None:
         if not _ID.fullmatch(cutting_id):  # it comes from the model, and it becomes a path

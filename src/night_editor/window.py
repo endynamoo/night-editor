@@ -8,28 +8,42 @@
 
 from __future__ import annotations
 
+import base64
 import json
+import os
+import re
+import subprocess
 import sys
 import time
 import tkinter as tk
+from collections.abc import Callable
 from datetime import datetime
+from io import BytesIO
 from tkinter import font as tkfont
 from typing import Final
 
+from PIL import Image
+
 from night_editor.look import DAY, NIGHT, Edition, dark_title_bar, sharp, system_is_dark
 from night_editor.parts import Button, Chips, Fonts
-from night_editor.proof import Change, Proof
+from night_editor.picture import KINDS
+from night_editor.proof import Change, Picture, Proof
+from night_editor.screen import Screen
 from night_editor.text import Fold, Row, Span, by_words, folded, reveal, side_by_side
 
 SLEEP_MS: Final = 1200
 LINES_LEAST: Final = 5
 LINES_MOST: Final = 24
-CHANGED: Final = ("gone line", "gone word", "new line", "new word")
+CHANGED: Final = ("gone line", "gone word", "new line", "new word", "fresh word")
 NOTES_MOST: Final = 4
 PAD: Final = 8  # above and below a long text; what stands in there is cut off
 SIDES: Final = (("Before", "gone"), ("After", "new"))
 EDGE: Final = 28
 INSET: Final = 14
+PICTURE_HIGH: Final = 300
+VIDEO_WIDE, VIDEO_HIGH, VIDEO_LEAST = 380, 440, 150
+ROUND_IT: Final = 440  # what stands above and below the video at the most
+BETWEEN: Final = 18
 
 
 class Window:
@@ -47,11 +61,14 @@ class Window:
         self._columns: list[tk.Text] = []
         self._chips: list[Chips] = []
         self._firm: list[tk.Frame] = []  # sheets that cannot scroll, so they have to be there whole
+        self._drawn: list[tuple[tk.Label, tk.PhotoImage]] = []
         # For each column the changed characters that were not on the screen yet, by their number. None: not looked for
         # yet, which is not the same as none.
         self._unseen: list[set[int]] | None = None
         self._slept = self._seen_all = self._looking = False
         self._width = 0
+        self._column = 0  # what the video beside the texts takes of it
+        self.screen: Screen | None = None
 
         self._foot(root)  # first, so that a small screen never cuts it off
         self._masthead(root)
@@ -59,10 +76,20 @@ class Window:
         self._warnings(root, proof)
         body = tk.Frame(root, bg=look.paper)
         body.pack(fill="both", expand=True, padx=EDGE, pady=(2, 10))
-        show = {"Title": self._title, "Tags": self._tags, "Spoken language": self._short}
+        if proof.moving or proof.still:
+            body = self._beside_the_video(body, proof)
+        for picture in proof.pictures:
+            self._picture(self._sheet(body, "Picture", grows=False), picture)
+        show = {"Title": self._title, "Tags": self._tags}
+        show |= dict.fromkeys(("Spoken language", "Visibility"), self._short)
+        if proof.video:  # nothing was there before, so there is nothing to compare
+            show = {"Title": self._new_title, "Tags": self._new_tags}
+        rest = self._new_long if proof.video else self._long
         for change in proof.changes:
-            long = change.field not in show
-            show.get(change.field, self._long)(self._sheet(body, change.field, grows=long), change)
+            sheet = self._sheet(body, change.field, grows=change.field not in show)
+            show.get(change.field, rest)(sheet, change)
+        if proof.words:
+            self._new_long(self._sheet(body, "Description, as it is", grows=True), Change("", "", proof.words), "")
 
         root.bind("<Return>", lambda _: self._refuse())
         root.bind("<Escape>", lambda _: self._refuse())
@@ -129,7 +156,8 @@ class Window:
         box.pack(fill="x", padx=EDGE, pady=(14, 0))
         self._wrapped(box, proof.question, fonts.headline).pack(fill="x")
         self._wrapped(box, reveal(proof.target), fonts.bold).pack(fill="x", pady=(3, 0))
-        self._label(box, proof.url, fonts.small, look.soft).pack(fill="x")
+        if proof.url:
+            self._label(box, proof.url, fonts.small, look.soft).pack(fill="x")
         if not proof.reason:
             return
         quote = tk.Frame(box, bg=look.paper)
@@ -187,6 +215,88 @@ class Window:
             text.grid(row=i, column=1, sticky="ew")
             text.bind("<Configure>", lambda _: self.root.after_idle(self._break_lines))
             self._headlines.append(text)
+
+    def _beside_the_video(self, body: tk.Frame, proof: Proof) -> tk.Frame:
+        """The video on the left, moving if its file is here. Gives back the place for the rest, on its right."""
+        look, fonts, unit = self.look, self.fonts, self.root.winfo_fpixels("1i") / 96
+        room = self.root.winfo_screenheight() * 0.9 - ROUND_IT * unit
+        high = round(min(VIDEO_HIGH * unit, max(VIDEO_LEAST * unit, room)))
+        side = tk.Frame(body, bg=look.paper)
+        side.pack(side="left", fill="y", padx=(0, BETWEEN))
+        sheet = self._sheet(side, "Video", grows=False)
+        if proof.moving:
+            size = _within(proof.moving.width, proof.moving.height, round(VIDEO_WIDE * unit), high)
+            least = round(VIDEO_LEAST * unit)
+            self.screen = Screen(sheet, look, fonts.small, proof.moving, size, least, self._look_around)
+            self.screen.pack(padx=INSET, pady=(INSET, 0))
+            wide = size[0]
+        else:
+            drawn = _photo(self.root, proof.still, round(VIDEO_WIDE * unit), high)
+            place = tk.Label(sheet, image=drawn, bg=look.sheet, borderwidth=0)
+            place.pack(padx=INSET, pady=(INSET, 0))
+            self._drawn.append((place, drawn))
+            wide = drawn.width()
+        wide = max(wide, round(VIDEO_LEAST * unit))
+        said = [proof.moving.file, proof.video.about, proof.video.settings] if proof.moving and proof.video else []
+        for i, text in enumerate(said):
+            words = self._label(sheet, reveal(text), fonts.small, "" if i < len(said) - 1 else look.soft, look.sheet)
+            words.configure(wraplength=wide)
+            words.pack(fill="x", padx=INSET, pady=(8 if i == 0 else 2, 0))
+        buttons = tk.Frame(sheet, bg=look.sheet)
+        buttons.pack(fill="x", padx=INSET, pady=INSET)
+        if moving := proof.moving:
+            Button(buttons, look, fonts.bold, "Play", self._once_awake(lambda: _play(moving.file)), strong=False).pack(
+                side="left"
+            )
+        if proof.url:
+            watch = Button(
+                buttons, look, fonts.bold, "Watch", self._once_awake(lambda: _watch(proof.url)), strong=False
+            )
+            watch.pack(side="left", padx=(BETWEEN if proof.moving else 0, 0))
+        self.root.update_idletasks()
+        self._column = side.winfo_reqwidth() + BETWEEN
+        rest = tk.Frame(body, bg=look.paper)
+        rest.pack(side="left", fill="both", expand=True)
+        return rest
+
+    def _new_title(self, sheet: tk.Frame, change: Change) -> None:
+        sheet.columnconfigure(0, weight=1)
+        text = self._text(sheet, self.fonts.headline)
+        text.insert("end", reveal(change.after), ("fresh word",))
+        text.configure(state="disabled")
+        text.grid(row=0, column=0, sticky="ew")
+        text.bind("<Configure>", lambda _: self.root.after_idle(self._break_lines))
+        self._headlines.append(text)
+
+    def _new_tags(self, sheet: tk.Frame, change: Change) -> None:
+        self._tags(sheet, Change(change.field, change.after, change.after))
+
+    def _new_long(self, sheet: tk.Frame, change: Change, tag: str = "fresh word") -> None:
+        sheet.columnconfigure(0, weight=1)
+        sheet.rowconfigure(1, weight=1)
+        text = self._text(sheet, self.fonts.text)
+        text.insert("end", reveal(change.after), (tag,) if tag else ())
+        text.configure(state="disabled")
+        text.grid(row=1, column=0, sticky="nsew")
+        self._scroll_together(sheet, [text])
+        self._columns.append(text)
+
+    def _picture(self, sheet: tk.Frame, picture: Picture) -> None:
+        """Side by side, both as large as there is room, drawn from the very bytes that are kept and sent."""
+        look = self.look
+        sheet.columnconfigure((0, 1), weight=1, uniform="half")
+        wide = (_width(self.root) - 2 * EDGE - 5 * INSET) // 2
+        high = round(PICTURE_HIGH * self.root.winfo_fpixels("1i") / 96)
+        sides = ((picture.before, picture.about_before), (picture.after, picture.about_after))
+        for column, ((name, _), (data, about)) in enumerate(zip(SIDES, sides, strict=True)):
+            label = self._label(sheet, name, self.fonts.small, look.soft, look.sheet)
+            label.grid(row=0, column=column, sticky="w", padx=INSET, pady=(8, 4))
+            drawn = _photo(self.root, data, wide, high)
+            place = tk.Label(sheet, image=drawn, bg=look.sheet, borderwidth=0)
+            place.grid(row=1, column=column, sticky="nw", padx=INSET)
+            self._drawn.append((place, drawn))
+            words = self._wrapped(sheet, reveal(about), self.fonts.small, look.soft, look.sheet)
+            words.grid(row=2, column=column, sticky="ew", padx=INSET, pady=(4, 10))
 
     def _tags(self, sheet: tk.Frame, change: Change) -> None:
         before, after = ([t for t in s.split("\n") if t] for s in (change.before, change.after))
@@ -291,7 +401,7 @@ class Window:
         for headline in self._headlines:
             headline.configure(height=_lines(headline))
         for chips in self._chips:
-            chips.draw(self._width - 2 * (EDGE + INSET + 1))
+            chips.draw(self._width - self._column - 2 * (EDGE + INSET + 1))
         self.root.after_idle(self._look_around)
 
     def _look_around(self) -> None:
@@ -300,16 +410,23 @@ class Window:
         self._looking = True  # the next line can lead back here
         self.root.update_idletasks()  # until then, parts can still have the size they had before
         settled = all(_lines(h) <= int(h.cget("height")) for h in self._headlines)  # at the width they have now
+        settled = settled and all(p.winfo_width() >= d.width() for p, d in self._drawn)
         self._looking = False
         foot = self._foot_line.winfo_rooty()
         for text, unseen in zip(self._columns, self._unseen, strict=True):
             unseen.difference_update(_on_screen(text, foot))
         whole = settled and all(_is_whole(s, foot) for s in self._firm)
         room = whole and all(c.winfo_viewable() for c in self._columns)
-        self._seen_all = self._seen_all or (whole and not any(self._unseen))
-        self._hint = (
-            "" if self._seen_all else "Scroll to see every change first" if room else "Make the window larger first"
-        )
+        opened = self.screen is None or self.screen.settled
+        self._seen_all = self._seen_all or (whole and opened and not any(self._unseen))
+        if self._seen_all:
+            self._hint = ""
+        elif not room:
+            self._hint = "Make the window larger first"
+        elif any(self._unseen):
+            self._hint = "Scroll to see every change first"
+        else:
+            self._hint = "The video is being opened"
         self._yes.awake = self._slept and self._seen_all
 
     # --- The answer --------------------------------------------------------------------------------------------------
@@ -329,6 +446,10 @@ class Window:
         self._yes.pack(side="right")
         self._no = Button(foot, look, bold, "No", self._refuse, strong=True)
         self._no.pack(side="right", padx=(0, 12))
+
+    def _once_awake(self, run: Callable[[], None]) -> Callable[[], None]:
+        """For a button that opens something: not by a click that was meant for another window."""
+        return lambda: run() if self._slept else None
 
     def _refuse(self) -> None:
         """A No lasts for the day, so one that was typed into another window a moment ago does not count."""
@@ -353,6 +474,8 @@ class Window:
         self._bar.create_rectangle(0, 0, width, 3, fill=self.look.lamp, width=0)
         self._left -= 1
         self._next = self.root.after(1000, self._tick)
+        if not self._seen_all:  # on a busy computer a part can find its place after the last look
+            self._look_around()
 
     def _answer(self, word: str) -> None:
         self.said = word
@@ -365,7 +488,7 @@ class Window:
         """As high as the texts need, now that it is known where their lines break, and never higher than the screen."""
         wide, high = root.winfo_screenwidth(), root.winfo_screenheight()
         unit = root.winfo_fpixels("1i") / 96
-        w, most = min(int(940 * unit), int(wide * 0.92)), int(high * 0.9)
+        w, most = _width(root), int(high * 0.9)
         self._width = w
         root.geometry(f"{w}x{most}+{(wide - w) // 2}+0")
         root.update()
@@ -399,6 +522,40 @@ class Window:
         room = max(0, most - root.winfo_reqheight()) // line
         for text in self._columns:
             text.configure(height=min(wanted, LINES_LEAST + room, LINES_MOST))
+
+
+def _width(root: tk.Tk) -> int:
+    return min(int(940 * root.winfo_fpixels("1i") / 96), int(root.winfo_screenwidth() * 0.92))
+
+
+def _within(width: int, height: int, wide: int, high: int) -> tuple[int, int]:
+    """The largest of the same shape that fits."""
+    scale = min(wide / width, high / height)
+    return max(2, round(width * scale)), max(2, round(height * scale))
+
+
+def _photo(root: tk.Tk, data: str, wide: int, high: int) -> tk.PhotoImage:
+    """A picture no larger than its place. Tk itself cannot read a JPEG."""
+    with Image.open(BytesIO(base64.b64decode(data, validate=True)), formats=KINDS) as image:
+        small = image.convert("RGB")
+    small.thumbnail((wide, high), Image.Resampling.LANCZOS)
+    out = BytesIO()
+    small.save(out, "PNG")
+    return tk.PhotoImage(master=root, data=base64.b64encode(out.getvalue()))
+
+
+def _play(file: str) -> None:
+    """In the program the user has for it. Only MP4, MOV and addresses at YouTube get this far."""
+    if sys.platform == "win32":
+        os.startfile(file)  # noqa: S606
+    else:
+        subprocess.Popen(["/usr/bin/open" if sys.platform == "darwin" else "xdg-open", file])
+
+
+def _watch(url: str) -> None:
+    """In the browser, where the user is signed in and sees their private videos too."""
+    if re.fullmatch(r"https://www\.youtube\.com/watch\?v=[\w-]{11}", url):
+        _play(url)
 
 
 def _open() -> tk.Tk:
@@ -465,7 +622,7 @@ def main() -> int:
         proof = Proof.from_mapping(letter["proof"])
         answer = Window(proof, int(letter["seconds"])).ask()
         said = json.dumps({"answer": answer, "token": letter["token"], "proof": proof.fingerprint})
-    except (ValueError, KeyError, TypeError, tk.TclError) as error:
+    except (ValueError, KeyError, TypeError, OSError, Image.DecompressionBombError, tk.TclError) as error:
         print(type(error).__name__, file=sys.stderr)
         return 1
     print(said)

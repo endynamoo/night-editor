@@ -2,17 +2,22 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import os
 import random
 import tkinter as tk
 from collections.abc import Callable, Iterator
+from pathlib import Path
 
 import pytest
 
 from night_editor.cli import DEMO
 from night_editor.look import DAY, NIGHT
-from night_editor.proof import Change, Proof
-from night_editor.window import PAD, SLEEP_MS, Window, _lines, _number, _on_screen
+from night_editor.parts import Button
+from night_editor.proof import Change, Moving, NewVideo, Picture, Proof
+from night_editor.window import PAD, SLEEP_MS, Window, _lines, _number, _on_screen, _watch
+from tests.fakes import jpeg, real_film
 
 pytestmark = pytest.mark.window
 
@@ -42,6 +47,15 @@ def opened() -> Iterator[Callable[[Proof], Window]]:
             w._answer("no")
 
 
+def is_awake(window: Window) -> bool:
+    """Within some seconds: the computers these tests run on can be busy."""
+    for _ in range(100):
+        if window._yes.awake:
+            return True
+        wait(window, 50)
+    return False
+
+
 def wait(window: Window, ms: int) -> None:
     done = tk.BooleanVar(window.root, value=False)
     window.root.after(ms, lambda: done.set(True))
@@ -54,7 +68,7 @@ def test_yes_sleeps_first_and_no_has_the_focus(opened: Callable[[Proof], Window]
     assert not w._yes.awake
     assert w.said == "nobody"
     wait(w, SLEEP_MS + 200)
-    assert w._yes.awake
+    assert is_awake(w)
     w._yes.press()
     assert w.said == "yes"
 
@@ -82,7 +96,7 @@ def test_yes_waits_until_every_change_was_on_the_screen(opened: Callable[[Proof]
             column.yview_scroll(5, "units")
             wait(w, 10)
     wait(w, 100)
-    assert w._yes.awake
+    assert is_awake(w)
 
 
 def test_jumping_to_the_end_is_not_seeing(opened: Callable[[Proof], Window]) -> None:
@@ -95,7 +109,7 @@ def test_jumping_to_the_end_is_not_seeing(opened: Callable[[Proof], Window]) -> 
 def test_what_is_folded_away_does_not_have_to_be_seen(opened: Callable[[Proof], Window]) -> None:
     w = opened(FAR)
     wait(w, SLEEP_MS + 200)
-    assert w._yes.awake
+    assert is_awake(w)
 
 
 def test_everything_is_there_with_many_tags_too(opened: Callable[[Proof], Window]) -> None:
@@ -115,7 +129,7 @@ def test_on_a_screen_that_is_too_small_nobody_can_say_yes(
     assert "larger" in w._hint
     w.root.geometry("1400x1300")
     wait(w, 300)
-    assert w._yes.awake
+    assert is_awake(w)
 
 
 def test_in_a_narrow_window_titles_and_tags_break_and_stay_whole(opened: Callable[[Proof], Window]) -> None:
@@ -175,7 +189,7 @@ def test_the_middle_of_an_endless_line_has_to_be_seen_as_well(opened: Callable[[
         w._columns[0].yview_scroll(3, "units")
         wait(w, 10)
     wait(w, 100)
-    assert w._yes.awake
+    assert is_awake(w)
 
 
 def test_a_blank_line_that_comes_or_goes_is_marked(opened: Callable[[Proof], Window]) -> None:
@@ -260,7 +274,7 @@ def test_a_title_that_needs_another_line_is_not_whole(opened: Callable[[Proof], 
     assert not w._yes.awake
     title.configure(height=_lines(title))
     w._look_around()
-    assert w._yes.awake
+    assert is_awake(w)
 
 
 def test_the_tags_stand_in_their_new_order(opened: Callable[[Proof], Window]) -> None:
@@ -282,3 +296,171 @@ def test_a_warning_shows_what_is_hidden_in_a_link_once(opened: Callable[[Proof],
 
     said = next(s for s in words(w.root) if s.startswith("New link"))
     assert said.endswith("https://evil.example/a\u27e8U+200B\u27e9b")
+
+
+# --- Pictures -------------------------------------------------------------------------------------------------------
+
+
+def with_pictures(size: tuple[int, int]) -> Proof:
+    old, new = (base64.b64encode(jpeg(c, size)).decode() for c in ("navy", "orange"))
+    return Proof("Change this video's picture?", "T", "u", (), "why", (Picture(old, new, "Set by you", "from C:\\x"),))
+
+
+@pytest.mark.parametrize("size", [(1920, 1080), (1080, 1920), (700, 700)])
+def test_both_pictures_are_there_whole_and_in_their_shape(
+    opened: Callable[[Proof], Window], size: tuple[int, int]
+) -> None:
+    w = opened(with_pictures(size))
+    wait(w, SLEEP_MS + 200)
+    assert is_awake(w)
+    assert len(w._drawn) == 2
+    for place, drawn in w._drawn:
+        assert place.winfo_width() >= drawn.width() > 100
+        assert place.winfo_height() >= drawn.height() > 100
+        assert abs(drawn.width() / drawn.height() - size[0] / size[1]) < 0.03
+    (red, _, blue), (red2, _, blue2) = (d.get(20, 20) for _, d in w._drawn)
+    assert blue > red
+    assert red2 > blue2
+
+
+def test_yes_sleeps_while_a_picture_is_cut_off(
+    opened: Callable[[Proof], Window], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(tk.Tk, "winfo_screenheight", lambda _: 420)
+    w = opened(with_pictures((1080, 1920)))
+    wait(w, SLEEP_MS + 200)
+    assert not w._yes.awake
+    w.root.minsize(200, 200)
+    w.root.geometry(f"{w.root.winfo_width() // 3}x1300")  # high enough, and too narrow
+    wait(w, 300)
+    assert not w._yes.awake
+    w.root.geometry(f"{w.root.winfo_width() * 3}x1300")
+    wait(w, 300)
+    assert is_awake(w)
+
+
+# --- A new video ----------------------------------------------------------------------------------------------------
+
+FACTS = NewVideo("1080 \u00d7 1920, 0:13 long, 21.0 MB", "Gaming \u00b7 not made for kids")
+NOWHERE = Moving(r"C:\films\new.mp4", "", 1080, 1920, 13)
+
+
+def test_a_new_video_shows_its_file_and_all_its_words(opened: Callable[[Proof], Window]) -> None:
+    changes = (
+        Change("Title", "", "A film"),
+        Change("Description", "", "One.\u200b\nTwo."),
+        Change("Tags", "", "vr\nsword"),
+    )
+    w = opened(Proof("Upload this video?", "It goes up as private", "", changes, "why", video=FACTS, moving=NOWHERE))
+    wait(w, SLEEP_MS + 200)
+    assert is_awake(w)
+    assert w._headlines[0].get("1.0", "end").strip() == "A film"
+    assert w._columns[0].get("1.0", "end").strip() == "One.\u27e8U+200B\u27e9\nTwo."
+    pieces = [i for i in w._chips[0].find_all() if str(w._chips[0].type(i)) == "text"]
+    assert [str(w._chips[0].itemcget(i, "text")) for i in pieces] == ["vr", "sword"]  # type: ignore[no-untyped-call]
+
+
+def test_a_long_new_description_has_to_be_read_to_its_end(opened: Callable[[Proof], Window]) -> None:
+    w = opened(
+        Proof("Upload?", "T", "", (Change("Description", "", "\n".join(LINES)),), "why", video=FACTS, moving=NOWHERE)
+    )
+    wait(w, SLEEP_MS + 200)
+    assert not w._yes.awake
+    while float(w._columns[0].yview()[1]) < 1:
+        w._columns[0].yview_scroll(5, "units")
+        wait(w, 10)
+    wait(w, 100)
+    assert is_awake(w)
+
+
+def buttons(widget: tk.Misc) -> Iterator[Button]:
+    for child in widget.winfo_children():
+        if isinstance(child, Button):
+            yield child
+        yield from buttons(child)
+
+
+def test_play_opens_that_very_file(opened: Callable[[Proof], Window], monkeypatch: pytest.MonkeyPatch) -> None:
+    played: list[str] = []
+    monkeypatch.setattr("night_editor.window._play", played.append)
+    w = opened(Proof("Upload?", "T", "", (Change("Title", "", "A film"),), "why", video=FACTS, moving=NOWHERE))
+    play = next(b for b in buttons(w.root) if b not in {w._yes, w._no})
+    play.press()
+    assert played == [], "a click meant for another window"
+    wait(w, SLEEP_MS + 100)
+    play.press()
+    assert played == [NOWHERE.file]
+    assert w.said == "nobody"
+
+
+def test_a_video_moves_stands_still_and_jumps(opened: Callable[[Proof], Window], tmp_path: Path) -> None:
+    path = real_film(tmp_path / "x.mp4")
+    film = Moving(str(path), hashlib.sha256(path.read_bytes()).hexdigest(), 320, 180, 2)
+    w = opened(Proof("Upload?", "T", "", (Change("Title", "", "A film"),), "why", video=FACTS, moving=film))
+    screen = w.screen
+    assert screen
+    wait(w, SLEEP_MS + 900)
+    assert is_awake(w)
+    assert screen.drawn > 5
+    assert abs(screen.face.winfo_width() / screen.face.winfo_height() - 16 / 9) < 0.02
+
+    screen.stop_or_go()
+    wait(w, 200)
+    drawn = screen.drawn
+    wait(w, 300)
+    assert screen.drawn == drawn
+    screen.jump(1.5)
+    wait(w, 600)
+    assert screen.drawn == 1, "one picture, although it stands still"
+    red, _, blue = screen.picture.get(20, 20)
+    assert red > blue
+    w._answer("no")
+    assert screen._projector.poll() is not None, "nothing goes on behind a closed window"
+
+
+def test_a_video_that_cannot_be_drawn_says_so_before_yes_wakes(
+    opened: Callable[[Proof], Window], tmp_path: Path
+) -> None:
+    (tmp_path / "x.mp4").write_bytes(b"nothing")
+    film = Moving(str(tmp_path / "x.mp4"), hashlib.sha256(b"nothing").hexdigest(), 1080, 1920, 13)
+    w = opened(Proof("Upload?", "T", "", (Change("Title", "", "A film"),), "why", video=FACTS, moving=film))
+    assert w.screen
+    w._slept = True
+    w._look_around()
+    assert not w._yes.awake
+    assert w._hint == "The video is being opened"
+    wait(w, SLEEP_MS + 900)
+    assert w.screen.drawn == 0
+    said = [str(w.screen.bar.itemcget(i, "text")) for i in w.screen.bar.find_all()]  # type: ignore[no-untyped-call]
+    assert said == ["Cannot be shown. Use Play"]
+    box = w.screen.bar.bbox("all")
+    assert box[2] <= w.screen.bar.winfo_width()
+    assert box[3] <= w.screen.bar.winfo_height() + 1
+    assert is_awake(w)
+
+
+def test_a_projector_that_hangs_is_given_up(opened: Callable[[Proof], Window], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("night_editor.screen.PATIENCE_MS", 300)
+    monkeypatch.setattr("night_editor.screen.Screen._fetch", lambda _: None)
+    w = opened(Proof("Upload?", "T", "", (Change("Title", "", "A film"),), "why", video=FACTS, moving=NOWHERE))
+    wait(w, SLEEP_MS + 600)
+    assert w.screen
+    assert w.screen.settled
+    assert w.screen._projector.wait(10) is not None
+    assert is_awake(w)
+
+
+def test_a_video_to_publish_is_shown_and_can_be_watched(
+    opened: Callable[[Proof], Window], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    played: list[str] = []
+    monkeypatch.setattr("night_editor.window._play", played.append)
+    url = "https://www.youtube.com/watch?v=aaaaaaaaaaa"
+    still = base64.b64encode(jpeg("navy")).decode()
+    w = opened(Proof("Change who can see it?", "T", url, (Change("Visibility", "private", "public"),), still=still))
+    wait(w, SLEEP_MS + 200)
+    assert is_awake(w)
+    assert w._drawn[0][1].width() > 100
+    next(b for b in buttons(w.root) if b not in {w._yes, w._no}).press()
+    _watch("file:///C:/Windows/notepad.exe")
+    assert played == [url]
