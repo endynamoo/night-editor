@@ -1,0 +1,407 @@
+"""The window that asks. A program of its own: it gets a proof on its input and answers on its output.
+
+- "No" is what is chosen, and Return, Escape, closing the window and waiting too long all mean No.
+- "Yes" sleeps for a moment first: a window that jumps up under a click or a keystroke is not an answer.
+- And it sleeps until every change has been on the screen: nobody says yes to what they could not see.
+- Nothing here can change a video. It only says what the person did.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+import tkinter as tk
+from datetime import datetime
+from tkinter import font as tkfont
+from typing import Final
+
+from night_editor.look import DAY, NIGHT, Edition, dark_title_bar, sharp, system_is_dark
+from night_editor.parts import Button, Chips, Fonts
+from night_editor.proof import Change, Proof
+from night_editor.text import Fold, Row, Span, by_words, folded, reveal, side_by_side
+
+SLEEP_MS: Final = 1200
+LINES_LEAST: Final = 5
+LINES_MOST: Final = 24
+CHANGED: Final = ("gone line", "gone word", "new line", "new word")
+WARNINGS_MOST: Final = 5
+SIDES: Final = (("Before", "gone"), ("After", "new"))
+EDGE: Final = 28
+INSET: Final = 14
+
+
+class Window:
+    def __init__(self, proof: Proof, seconds: int, edition: Edition | None = None) -> None:
+        sharp()
+        self.said = "nobody"
+        self._all = self._left = seconds
+        self.look = look = edition or (NIGHT if system_is_dark() else DAY)
+        self.root = root = tk.Tk()
+        root.attributes("-alpha", 0.0)  # until everything is in its place
+        root.title("Night Editor")
+        root.configure(bg=look.paper)
+        self.fonts = Fonts(root)
+        self._headlines: list[tk.Text] = []
+        self._columns: list[tk.Text] = []
+        self._chips: list[Chips] = []
+        self._firm: list[tk.Frame] = []  # sheets that cannot scroll, so they have to be there whole
+        # Places of changes that were not on the screen yet. None: not looked for yet, which is not the same as none.
+        self._unseen: set[tuple[int, str]] | None = None
+        self._slept = self._seen_all = False
+        self._width = 0
+
+        self._foot(root)  # first, so that a small screen never cuts it off
+        self._masthead(root)
+        self._question(root, proof)
+        self._warnings(root, proof)
+        body = tk.Frame(root, bg=look.paper)
+        body.pack(fill="both", expand=True, padx=EDGE, pady=(2, 10))
+        show = {"Title": self._title, "Tags": self._tags}
+        for change in proof.changes:
+            long = change.field not in show
+            show.get(change.field, self._long)(self._sheet(body, change.field, grows=long), change)
+
+        root.bind("<Return>", lambda _: self._answer("no"))
+        root.bind("<Escape>", lambda _: self._answer("no"))
+        root.protocol("WM_DELETE_WINDOW", lambda: self._answer("no"))
+        self._place(root)
+        self._note_changes()
+        root.bind("<Configure>", self._resized)
+        root.after(SLEEP_MS, self._wake)
+        self._tick()
+
+    def ask(self) -> str:
+        self.root.mainloop()
+        return self.said
+
+    # --- Words on paper ----------------------------------------------------------------------------------------------
+
+    def _label(self, parent: tk.Misc, text: str, font: tkfont.Font, color: str = "", bg: str = "") -> tk.Label:
+        ink, paper = color or self.look.ink, bg or self.look.paper
+        return tk.Label(parent, text=text, font=font, fg=ink, bg=paper, justify="left", anchor="w")
+
+    def _wrapped(self, parent: tk.Misc, text: str, font: tkfont.Font, color: str = "", bg: str = "") -> tk.Label:
+        label = self._label(parent, text, font, color, bg)
+        label.bind("<Configure>", lambda e: label.configure(wraplength=max(200, e.width - 4)))
+        return label
+
+    def _text(self, parent: tk.Misc, font: tkfont.Font) -> tk.Text:
+        look = self.look
+        text = tk.Text(parent, width=40, height=1, wrap="word", font=font, takefocus=0, cursor="arrow")
+        text.configure(bg=look.sheet, fg=look.ink, relief="flat", highlightthickness=0)
+        text.configure(padx=14, pady=8, spacing1=1, spacing3=1)
+        text.tag_configure("gone line", background=look.gone_line)
+        text.tag_configure("new line", background=look.new_line)
+        text.tag_configure("gone word", background=look.gone_word)
+        text.tag_configure("new word", background=look.new_word)
+        text.tag_configure("fold", foreground=look.soft, justify="center", spacing1=6, spacing3=6)
+        return text
+
+    @staticmethod
+    def _write(text: tk.Text, spans: tuple[Span, ...], side: str) -> None:
+        for span in spans:
+            text.insert("end", span.text, (f"{side} line", f"{side} word") if span.changed else (f"{side} line",))
+
+    # --- The top of the page -----------------------------------------------------------------------------------------
+
+    def _masthead(self, root: tk.Tk) -> None:
+        look, small = self.look, self.fonts.small
+        top = self._top = tk.Frame(root, bg=look.paper)
+        top.pack(fill="x", padx=EDGE, pady=(18, 0))
+        self._label(top, "Night Editor", self.fonts.masthead).pack()
+        tk.Frame(top, bg=look.ink, height=2).pack(fill="x", pady=(6, 2))
+        tk.Frame(top, bg=look.ink, height=1).pack(fill="x")
+        strip = tk.Frame(top, bg=look.paper)
+        strip.pack(fill="x", pady=4)
+        strip.columnconfigure((0, 1, 2), weight=1, uniform="strip")
+        now = datetime.now()
+        self._label(strip, look.name, small, look.soft).grid(row=0, column=0, sticky="w")
+        self._label(strip, f"{now:%A, %B} {now.day}, {now.year}", small, look.soft).grid(row=0, column=1)
+        self._label(strip, "Proof, not yet printed", small, look.soft).grid(row=0, column=2, sticky="e")
+        tk.Frame(top, bg=look.rule, height=1).pack(fill="x")
+
+    def _question(self, root: tk.Tk, proof: Proof) -> None:
+        look, fonts = self.look, self.fonts
+        box = tk.Frame(root, bg=look.paper)
+        box.pack(fill="x", padx=EDGE, pady=(14, 0))
+        self._wrapped(box, proof.question, fonts.headline).pack(fill="x")
+        self._wrapped(box, reveal(proof.target), fonts.bold).pack(fill="x", pady=(3, 0))
+        self._label(box, proof.url, fonts.small, look.soft).pack(fill="x")
+        if not proof.reason:
+            return
+        quote = tk.Frame(box, bg=look.paper)
+        quote.pack(fill="x", pady=(12, 0))
+        tk.Frame(quote, bg=look.lamp, width=3).pack(side="left", fill="y")
+        words = tk.Frame(quote, bg=look.paper)
+        words.pack(side="left", fill="x", expand=True, padx=(10, 0))
+        self._wrapped(words, reveal(proof.reason), fonts.quote).pack(fill="x")
+        self._label(words, "The reason your AI gives", fonts.small, look.soft).pack(fill="x")
+
+    def _warnings(self, root: tk.Tk, proof: Proof) -> None:
+        if not (said := proof.warnings):
+            return
+        look = self.look
+        box = tk.Frame(root, bg=look.alert_sheet)
+        box.pack(fill="x", padx=EDGE, pady=(14, 2))
+        tk.Frame(box, bg=look.alert, width=3).pack(side="left", fill="y")
+        lines = tk.Frame(box, bg=look.alert_sheet)
+        lines.pack(side="left", fill="x", expand=True, padx=10, pady=7)
+        more = [f"and {len(said) - WARNINGS_MOST} more"] if len(said) > WARNINGS_MOST else []
+        for text in [*said[:WARNINGS_MOST], *more]:
+            self._wrapped(lines, reveal(text), self.fonts.bold, look.alert, look.alert_sheet).pack(fill="x")
+
+    # --- The changes -------------------------------------------------------------------------------------------------
+
+    def _sheet(self, body: tk.Frame, name: str, *, grows: bool) -> tk.Frame:
+        look = self.look
+        self._label(body, name.upper(), self.fonts.label, look.soft).pack(fill="x", pady=(12, 4))
+        sheet = tk.Frame(body, bg=look.sheet, highlightthickness=1, highlightbackground=look.rule)
+        sheet.pack(fill="both" if grows else "x", expand=grows)
+        if not grows:
+            self._firm.append(sheet)
+        return sheet
+
+    def _title(self, sheet: tk.Frame, change: Change) -> None:
+        """Like a headline, the old one over the new one."""
+        sheet.columnconfigure(1, weight=1)
+        states = by_words(reveal(change.before), reveal(change.after))
+        for i, ((name, side), spans) in enumerate(zip(SIDES, states, strict=True)):
+            label = self._label(sheet, name, self.fonts.small, self.look.soft, self.look.sheet)
+            label.grid(row=i, column=0, sticky="nw", padx=(14, 4), pady=(13, 0))
+            text = self._text(sheet, self.fonts.headline)
+            self._write(text, spans, side)
+            text.configure(state="disabled")
+            text.grid(row=i, column=1, sticky="ew")
+            self._headlines.append(text)
+
+    def _tags(self, sheet: tk.Frame, change: Change) -> None:
+        before, after = ([t for t in s.split("\n") if t] for s in (change.before, change.after))
+        chips = Chips(sheet, self.look, self.fonts.text, before, after)
+        chips.pack(fill="x", padx=INSET, pady=12)
+        self._chips.append(chips)
+
+    def _long(self, sheet: tk.Frame, change: Change) -> None:
+        """Side by side, with what stays the same folded away until somebody wants to see it."""
+        look = self.look
+        sheet.columnconfigure((0, 2), weight=1, uniform="half")
+        sheet.rowconfigure(1, weight=1)
+        tk.Frame(sheet, bg=look.rule, width=1).grid(row=0, column=1, rowspan=2, sticky="ns")
+        texts = []
+        for column, (name, _) in zip((0, 2), SIDES, strict=True):
+            label = self._label(sheet, name, self.fonts.small, look.soft, look.sheet)
+            label.grid(row=0, column=column, sticky="w", padx=14, pady=(8, 0))
+            text = self._text(sheet, self.fonts.text)
+            text.grid(row=1, column=column, sticky="nsew")
+            texts.append(text)
+        self._fill(texts, folded(side_by_side(reveal(change.before), reveal(change.after))))
+        self._scroll_together(sheet, texts)
+        self._columns += texts
+
+    def _fill(self, texts: list[tk.Text], parts: tuple[Row | Fold, ...]) -> None:
+        def unfold(_: object) -> None:
+            self._fill(texts, tuple(r for p in parts for r in (p.rows if isinstance(p, Fold) else (p,))))
+            self._note_changes()
+
+        for i, (text, (_, side)) in enumerate(zip(texts, SIDES, strict=True)):
+            text.configure(state="normal")
+            text.delete("1.0", "end")
+            for n, part in enumerate(parts):
+                if n:
+                    text.insert("end", "\n")
+                if isinstance(part, Fold):
+                    text.insert("end", f"{len(part.rows)} lines stay as they are \u00b7 show them", ("fold",))
+                elif part.kind == "same":
+                    text.insert("end", part.before or "")
+                elif part.before is not None and part.after is not None:
+                    self._write(text, by_words(part.before, part.after)[i], side)
+                else:
+                    self._write(text, (Span((part.before if i == 0 else part.after) or "", True),), side)
+            text.tag_bind("fold", "<Button-1>", unfold)
+            for event, cursor in (("<Enter>", "hand2"), ("<Leave>", "arrow")):
+                text.tag_bind("fold", event, lambda _, t=text, c=cursor: t.configure(cursor=c))  # type: ignore[misc]
+            text.configure(state="disabled")
+
+    def _scroll_together(self, sheet: tk.Frame, texts: list[tk.Text]) -> None:
+        look = self.look
+        rail = tk.Canvas(sheet, width=10, height=1, bg=look.sheet, highlightthickness=0)
+        rail.grid(row=1, column=3, sticky="ns", padx=(0, 2), pady=2)
+        seen = [0.0, 1.0]
+
+        def draw() -> None:
+            rail.delete("all")
+            if seen[1] - seen[0] < 1:
+                top, end = (int(s * rail.winfo_height()) for s in seen)
+                rail.create_line(5, top + 4, 5, end - 4, width=6, fill=look.soft, capstyle="round")
+
+        def moved(first: float, last: float) -> None:
+            seen[:] = [float(first), float(last)]
+            for t in texts:
+                t.yview_moveto(first)
+            draw()
+            self.root.after_idle(self._look_around)
+
+        def dragged(event: tk.Event[tk.Canvas]) -> None:
+            half = (seen[1] - seen[0]) / 2
+            for t in texts:
+                t.yview_moveto(event.y / max(1, rail.winfo_height()) - half)
+
+        for t in texts:
+            t.configure(yscrollcommand=moved)
+        rail.bind("<Configure>", lambda _: draw())
+        rail.bind("<Button-1>", dragged)
+        rail.bind("<B1-Motion>", dragged)
+
+    # --- What was seen -----------------------------------------------------------------------------------------------
+
+    def _note_changes(self) -> None:
+        """Where the columns have changes. They count as unseen until they stood on the screen."""
+        places_of: set[tuple[int, str]] = set()
+        for i, text in enumerate(self._columns):
+            for tag in CHANGED:
+                places = [str(p) for p in text.tag_ranges(tag)]
+                for start, end in zip(places[::2], places[1::2], strict=True):
+                    places_of |= {(i, start), (i, text.index(f"{end} -1c"))}
+        self._unseen = places_of
+        self._look_around()
+
+    def _resized(self, event: tk.Event[tk.Misc]) -> None:
+        """At another width the lines break elsewhere, and what cannot scroll needs another height."""
+        if event.widget is self.root and event.width != self._width:
+            self._width = event.width
+            self.root.after_idle(self._break_lines)
+        self.root.after_idle(self._look_around)
+
+    def _break_lines(self) -> None:
+        for headline in self._headlines:
+            headline.configure(height=_lines(headline))
+        for chips in self._chips:
+            chips.draw(self._width - 2 * (EDGE + INSET + 1))
+        self.root.after_idle(self._look_around)
+
+    def _look_around(self) -> None:
+        if self._unseen is None or not self.root.winfo_viewable():
+            return
+        self._unseen = {(i, at) for i, at in self._unseen if self._columns[i].dlineinfo(at) is None}
+        foot = self._foot_line.winfo_rooty()
+        whole = all(
+            s.winfo_height() >= s.winfo_reqheight() and s.winfo_rooty() + s.winfo_height() <= foot for s in self._firm
+        )
+        self._seen_all = self._seen_all or (whole and not self._unseen)
+        self._hint = (
+            "" if self._seen_all else "Scroll to see every change first" if whole else "Make the window larger first"
+        )
+        self._yes.awake = self._slept and self._seen_all
+
+    # --- The answer --------------------------------------------------------------------------------------------------
+
+    def _foot(self, root: tk.Tk) -> None:
+        look, bold = self.look, self.fonts.bold
+        self._bar = tk.Canvas(root, height=3, bg=look.rule, highlightthickness=0)
+        self._bar.pack(side="bottom", fill="x")
+        foot = tk.Frame(root, bg=look.paper)
+        foot.pack(side="bottom", fill="x", padx=EDGE, pady=(4, 16))
+        self._foot_line = foot
+        self._hint = ""
+        self._clock = self._label(foot, "", self.fonts.small, look.soft)
+        self._clock.pack(side="left")
+        self._yes = Button(foot, look, bold, "Yes", lambda: self._answer("yes"), strong=False)
+        self._yes.awake = False
+        self._yes.pack(side="right")
+        self._no = Button(foot, look, bold, "No", lambda: self._answer("no"), strong=True)
+        self._no.pack(side="right", padx=(0, 12))
+
+    def _wake(self) -> None:
+        self._slept = True
+        self._look_around()
+
+    def _tick(self) -> None:
+        if self._left <= 0:
+            self._answer("nobody")
+            return
+        left = f"{self._left // 60}:{self._left % 60:02d}"
+        said = (
+            f"{self._hint}. No in {left}" if self._hint else f"Enter is No. Without an answer it is a No too, in {left}"
+        )
+        self._clock.configure(text=said, fg=self.look.lamp if self._hint else self.look.soft)
+        self._bar.delete("all")
+        width = self._bar.winfo_width() * self._left // self._all
+        self._bar.create_rectangle(0, 0, width, 3, fill=self.look.lamp, width=0)
+        self._left -= 1
+        self._next = self.root.after(1000, self._tick)
+
+    def _answer(self, word: str) -> None:
+        self.said = word
+        self.root.after_cancel(self._next)
+        self.root.destroy()
+
+    # --- Its place on the screen -------------------------------------------------------------------------------------
+
+    def _place(self, root: tk.Tk) -> None:
+        """As high as the texts need, now that it is known where their lines break, and never higher than the screen."""
+        wide, high = root.winfo_screenwidth(), root.winfo_screenheight()
+        unit = root.winfo_fpixels("1i") / 96
+        w, most = min(int(940 * unit), int(wide * 0.92)), int(high * 0.9)
+        root.geometry(f"{w}x{most}+{(wide - w) // 2}+0")
+        root.update()
+        self._width = w
+        self._break_lines()
+        self._share_out(root, most)
+        root.update_idletasks()
+        if root.winfo_reqheight() > most:  # the name of the paper is the first to go
+            self._top.pack_forget()
+            self._share_out(root, most)
+        root.update_idletasks()
+        h = min(root.winfo_reqheight(), most)
+        root.geometry(f"{w}x{h}+{(wide - w) // 2}+{(high - h) // 3}")
+        root.minsize(int(640 * unit), int(380 * unit))
+        root.attributes("-topmost", True)
+        if self.look is NIGHT:
+            dark_title_bar(root.winfo_id())
+        root.update()
+        root.attributes("-alpha", 1.0)
+        root.lift()
+        self._no.focus_force()
+
+    def _share_out(self, root: tk.Tk, most: int) -> None:
+        """The long texts get what the others leave: whatever cannot scroll comes first."""
+        if not self._columns:
+            return
+        line = self.fonts.text.metrics("linespace")
+        wanted = -(-max(map(_pixels, self._columns)) // line)
+        for text in self._columns:
+            text.configure(height=min(wanted, LINES_LEAST))
+        root.update_idletasks()
+        room = max(0, most - root.winfo_reqheight()) // line
+        for text in self._columns:
+            text.configure(height=min(wanted, LINES_LEAST + room, LINES_MOST))
+
+
+def _pixels(text: tk.Text) -> int:
+    """How high a text would like to be at the width it has."""
+    text.update_idletasks()
+    n = text.count("1.0", "end", "update", "ypixels")
+    return int(n[0] if isinstance(n, tuple) else n or 1)
+
+
+def _lines(text: tk.Text) -> int:
+    """How many lines a text takes at the width it has."""
+    text.update_idletasks()
+    n = text.count("1.0", "end", "displaylines")
+    return int(n[0] if isinstance(n, tuple) else n or 1)
+
+
+def main() -> int:
+    try:
+        letter = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+        proof = Proof.from_mapping(letter["proof"])
+        answer = Window(proof, int(letter["seconds"])).ask()
+        said = json.dumps({"answer": answer, "token": letter["token"], "proof": proof.fingerprint})
+    except (ValueError, KeyError, TypeError, tk.TclError) as error:
+        print(type(error).__name__, file=sys.stderr)
+        return 1
+    print(said)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

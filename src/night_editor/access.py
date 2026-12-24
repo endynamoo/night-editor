@@ -1,0 +1,150 @@
+"""The user's permissions: asked for in the browser, kept in the system's own store, used and never shown.
+
+Two of them, so that a computer that only reads holds nothing that could write.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping
+from enum import Enum
+from pathlib import Path
+from typing import Any
+
+import keyring
+import keyring.errors
+from google.auth.exceptions import GoogleAuthError, RefreshError
+from google.auth.transport.requests import AuthorizedSession
+from google.oauth2.credentials import Credentials
+from google_auth_oauthlib.flow import InstalledAppFlow, WSGITimeoutError
+from oauthlib.oauth2 import OAuth2Error
+from requests import RequestException
+
+from night_editor.errors import NightEditorError
+from night_editor.settings import APP
+from night_editor.youtube import Reply, YouTubeError
+
+_TOKEN_AT = "https://oauth2.googleapis.com/token"  # noqa: S105  (an address)
+_SECONDS = 30
+
+
+class Permission(Enum):
+    READ = "read"
+    WRITE = "write"
+
+    @property
+    def scopes(self) -> tuple[str, ...]:
+        base = "https://www.googleapis.com/auth/"
+        if self is Permission.READ:
+            return (base + "youtube.readonly", base + "yt-analytics.readonly")
+        return (base + "youtube.force-ssl",)
+
+
+class AccessError(NightEditorError):
+    """No permission, or no safe place to keep one."""
+
+
+def _store() -> keyring.backend.KeyringBackend:
+    """The system's store. A plain file, or none at all, is no place for this."""
+    store = keyring.get_keyring()
+    module = type(store).__module__
+    if module.startswith(("keyrings.alt", "keyring.backends.null", "keyring.backends.fail")):
+        raise AccessError("this system has no safe store for secrets (Credential Manager, Keychain or Secret Service)")
+    return store
+
+
+def sign_in(permission: Permission, client_file: Path) -> None:
+    """Opens the browser. What comes back goes straight into the store."""
+    store = _store()
+    try:
+        flow = InstalledAppFlow.from_client_secrets_file(
+            str(client_file), scopes=list(permission.scopes), autogenerate_code_verifier=True
+        )
+        given = flow.run_local_server(port=0, open_browser=True, timeout_seconds=300, prompt="consent select_account")
+    except WSGITimeoutError:
+        raise AccessError("nobody finished the sign-in within five minutes") from None
+    except OAuth2Error as error:
+        raise AccessError(f"Google did not allow it ({error.error})") from None
+    except Warning:  # oauthlib raises one when the boxes on Google's page were not all ticked, or more came back
+        raise AccessError("what Google allowed is not what was asked for; please tick all the boxes there") from None
+    except ValueError:
+        raise AccessError(f"{client_file.name} is not the file of a desktop app from Google Cloud") from None
+    if not given.refresh_token:
+        raise AccessError("Google gave no lasting permission; please try again")
+    if set(given.granted_scopes or given.scopes or ()) - set(permission.scopes):
+        raise AccessError("Google gave more than was asked for, so it was not kept")
+    kept = {"refresh_token": given.refresh_token, "client_id": given.client_id, "client_secret": given.client_secret}
+    store.set_password(APP, permission.value, json.dumps(kept))
+
+
+def sign_out(permission: Permission) -> bool:
+    try:
+        _store().delete_password(APP, permission.value)
+    except keyring.errors.PasswordDeleteError:
+        return False
+    return True
+
+
+def is_signed_in(permission: Permission) -> bool:
+    return _store().get_password(APP, permission.value) is not None
+
+
+class Session:
+    """A `Transport` with one permission. The first request fetches it from the store."""
+
+    def __init__(self, permission: Permission) -> None:
+        self._permission = permission
+        self._session: AuthorizedSession | None = None
+
+    def _open(self) -> AuthorizedSession:
+        if self._session is None:
+            kept = _store().get_password(APP, self._permission.value)
+            if kept is None:
+                more = " --write" if self._permission is Permission.WRITE else ""
+                raise YouTubeError(
+                    f"not signed in. The user has to do it themselves, in a terminal: night-editor login{more}"
+                )
+            data = json.loads(kept)
+            self._session = AuthorizedSession(
+                Credentials(
+                    token=None,
+                    refresh_token=data["refresh_token"],
+                    client_id=data["client_id"],
+                    client_secret=data["client_secret"],
+                    token_uri=_TOKEN_AT,
+                    scopes=list(self._permission.scopes),
+                )
+            )
+        return self._session
+
+    def send(
+        self,
+        method: str,
+        url: str,
+        params: Mapping[str, str],
+        body: Mapping[str, Any] | None,
+        headers: Mapping[str, str],
+    ) -> Reply:
+        # `from None`: an error of these libraries can carry the request, and that carries the token.
+        try:
+            r = self._open().request(
+                method,
+                url,
+                params=dict(params),
+                json=body,
+                headers=dict(headers),
+                timeout=_SECONDS,
+                allow_redirects=False,
+            )
+        except RefreshError:
+            self._session = None
+            raise YouTubeError(
+                "Google no longer accepts the sign-in. The user has to sign in again: night-editor login"
+            ) from None
+        except (GoogleAuthError, RequestException):
+            raise YouTubeError("YouTube could not be reached") from None
+        try:
+            data = r.json()
+        except ValueError:
+            data = {}
+        return Reply(r.status_code, data if isinstance(data, dict) else {})

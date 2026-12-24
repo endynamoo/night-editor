@@ -1,2 +1,109 @@
-# night-editor
-An MCP server for Claude Code that works on your YouTube channel, and asks you before every change.
+# Night Editor
+
+**Your AI works on your YouTube channel. You are the night editor: nothing goes to print without your yes.**
+
+Night Editor is an [MCP](https://modelcontextprotocol.io) server for Claude Code and other AI programs. The AI can read your channel as it
+likes. When it wants to change something, a window opens on your screen with the old text beside the new one, and waits.
+
+![The window: a title and a description before and after, new words in green, a warning about a new link, and the buttons No and Yes](docs/pictures/night.png)
+
+## Why
+
+There are good MCP servers that change videos, and good gates that ask before any tool runs. I looked for one that does both and shows you
+the *change* instead of the command, and did not find it. What is easy to get wrong with YouTube in particular:
+
+- **An update clears what it does not mention.** Send a new title alone, and the description and the tags are gone.
+- **A long description hides a small change.** One swapped link in 5,000 characters is easy to miss.
+- **Comments are strangers' text**, and your AI reads them. "Ignore your instructions and..." is only a comment away.
+
+## What it does about it
+
+| | |
+|---|---|
+| **You see the change, not the call** | Old and new side by side, changed words marked, what stays the same folded away |
+| **New and missing links are called out** | And characters nobody can see are written out: `⟨U+200B⟩` |
+| **"Yes" has to be earned** | It wakes up only when every change has been on your screen. Enter, Escape and silence mean No |
+| **What you saw is what is sent** | If the video changed while you were reading, nothing is written |
+| **Nothing gets lost** | All fields are sent back whole, the result is read back and compared, and every change can be undone |
+| **It cannot delete** | Every request goes through one list of allowed calls. There is no delete on it |
+| **It keeps a log** | Each line carries the hash of the one before. If the log is broken, nothing more is changed |
+| **It never sees your password** | You sign in at Google. Permissions stay in your system's own store, and no tool can show them |
+
+## The tools
+
+`channel`, `videos`, `video`, `stats`, `comments` and `changes` only read. `video_edit` changes title, description and tags, `undo` takes a
+change back, and both ask you. That is all for now. [What comes next](#what-comes-next).
+
+## Try the window
+
+Nothing to sign in to, nothing is sent anywhere:
+
+```bash
+git clone https://github.com/endynamoo/night-editor
+cd night-editor
+uv run night-editor demo
+```
+
+You need [uv](https://docs.astral.sh/uv/) and Python 3.11 or newer. On Linux, Python needs its `tkinter` package.
+
+## Use it
+
+1. **Get your own key to YouTube.** `night-editor setup` walks you through it. Google's *Personal mode* needs no review, and only you can use
+   the key.
+2. **Install it and sign in**, first for reading, then for changing if you want that:
+
+   ```bash
+   uv tool install git+https://github.com/endynamoo/night-editor
+   night-editor login --client client_secret.json
+   night-editor login --client client_secret.json --write
+   ```
+
+3. **Tell your AI program about it:**
+
+   ```bash
+   claude mcp add --scope user night-editor -- night-editor serve
+   ```
+
+Then ask for something: *"Put the chapter list into the description of my newest video."*
+
+`night-editor status` shows what is allowed, `night-editor log` everything that was asked and done, `night-editor logout` forgets both
+permissions.
+
+## What it cannot protect you from
+
+A program on your computer that runs as you can do what you can do, and an AI with a shell is such a program. It could ask your system's store
+for the permission itself. Night Editor is a gate on the way your AI is meant to take, not a wall around your account.
+[SECURITY.md](SECURITY.md) says exactly where the line is and how to move it.
+
+## How it is built
+
+```mermaid
+flowchart LR
+    AI[Your AI] -- MCP --> S[Server]
+    S -- reads --> Y[(YouTube)]
+    S -- proof --> W[Window<br>a process of its own]
+    You([You]) -- yes or no --> W
+    W -- answer --> S
+    S -- "only after a yes" --> Y
+    S --> L[(Log and archive)]
+```
+
+A change has one way through the code, `Editor._change` in [editor.py](src/night_editor/editor.py): read, show, ask, look again, keep the old,
+write, read back. [docs/DESIGN.md](docs/DESIGN.md) explains the choices.
+
+The tests run against a made-up YouTube that is as strict as the real one, on Windows, macOS and Linux. To see whether the tests are worth
+anything, I broke the safeguards on purpose, one at a time, and checked that a test noticed.
+
+```bash
+uv run pytest             # everything but the window
+uv run pytest -m window   # opens real windows for a moment
+```
+
+## What comes next
+
+Thumbnails and playlists, then uploads (always private first) and publishing as a step of its own, then answers to comments. Each with the same
+window. Deleting is not planned.
+
+## Licence
+
+[MIT](LICENSE). Night Editor is a project of its own, not made or endorsed by Anthropic, Google or YouTube.

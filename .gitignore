@@ -1,0 +1,11 @@
+__pycache__/
+*.egg-info/
+.venv/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.hypothesis/
+.coverage
+dist/
+# What Google Cloud hands you at the sign-in. It belongs into the system's store, never into git.
+client_secret*.json

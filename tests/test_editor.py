@@ -1,0 +1,218 @@
+"""The way of a change: what is shown is what is written, and nothing is written without a yes."""
+
+from __future__ import annotations
+
+from copy import deepcopy
+
+import pytest
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
+
+from night_editor.archive import Archive
+from night_editor.desk import Answer
+from night_editor.editor import Editor, Refused, Swap, make_proof
+from night_editor.ledger import Ledger
+from night_editor.youtube import Reply, Video, VideoText, YouTube, YouTubeError
+from tests.conftest import Office
+from tests.fakes import FILM, FOREIGN, FakeDesk, FakeYouTube, nobody_leaves
+
+
+def test_a_yes_changes_the_title_and_nothing_else(office: Office) -> None:
+    before = deepcopy(office.site.videos)
+    office.desk.answer = Answer.YES
+
+    done = office.editor.edit_video(FILM, "A better title", nobody_leaves, title="A better film")
+
+    before[FILM]["snippet"]["title"] = "A better film"
+    assert office.site.videos == before
+    assert done.video.text.title == "A better film"
+    assert office.events == ["asked", "answered", "writing", "written"]
+
+
+@pytest.mark.parametrize("answer", [a for a in Answer if a is not Answer.YES])
+def test_anything_but_a_yes_changes_nothing(office: Office, answer: Answer) -> None:
+    before = deepcopy(office.site.videos)
+    office.desk.answer = answer
+
+    with pytest.raises(Refused):
+        office.editor.edit_video(FILM, "why", nobody_leaves, title="Other")
+
+    assert office.site.videos == before
+    assert office.site.writes == []
+    assert office.events == ["asked", "answered"]
+
+
+def test_the_proof_shows_exactly_what_is_sent(office: Office) -> None:
+    office.desk.answer = Answer.YES
+    office.editor.edit_video(FILM, "why", nobody_leaves, title="New", description="All new.", tags=("one", "two"))
+
+    shown = {c.field: c.after for c in office.desk.asked[0].changes}
+    sent = office.site.writes[0]["snippet"]
+    assert shown == {"Title": sent["title"], "Description": sent["description"], "Tags": "\n".join(sent["tags"])}
+
+
+def test_only_the_fields_that_change_are_shown(office: Office) -> None:
+    with pytest.raises(Refused):
+        office.editor.edit_video(FILM, "why", nobody_leaves, title="New", tags=("vr", "night train"))
+    assert [c.field for c in office.desk.asked[0].changes] == ["Title"]
+
+
+def test_a_video_changed_while_the_question_was_open_is_left_alone(office: Office) -> None:
+    office.desk.answer = Answer.YES
+    office.desk.meanwhile = lambda: office.site.somebody_else_edits(FILM, description="Edited on the phone")
+
+    with pytest.raises(Refused, match="while the question was open"):
+        office.editor.edit_video(FILM, "why", nobody_leaves, title="New")
+
+    assert office.site.videos[FILM]["snippet"]["description"] == "Edited on the phone"
+    assert office.events[-1] == "not written"
+
+
+def test_a_change_in_the_very_last_moment_is_caught_by_youtube(office: Office) -> None:
+    """Between our last look and the write there is still a gap. The version we send along closes it."""
+    office.desk.answer = Answer.YES
+    archive = office.editor.archive
+    keep = archive.keep
+
+    def slow_disk(*args: object) -> object:
+        office.site.somebody_else_edits(FILM, description="Just in between")
+        return keep(*args)  # type: ignore[arg-type]
+
+    archive.keep = slow_disk  # type: ignore[assignment, method-assign]
+    with pytest.raises(Refused, match="somebody else"):
+        office.editor.edit_video(FILM, "why", nobody_leaves, title="New")
+    assert office.site.writes == []
+
+
+def test_a_result_that_is_not_as_approved_is_said(office: Office) -> None:
+    office.desk.answer = Answer.YES
+    office.site.garble = lambda s: s.update(title=s["title"].upper())
+
+    with pytest.raises(Refused, match="does not read as approved"):
+        office.editor.edit_video(FILM, "why", nobody_leaves, title="New")
+    assert office.events[-2:] == ["written", "not as approved"]
+
+
+def test_when_the_caller_leaves_nothing_happens(office: Office) -> None:
+    class Gone(BaseException): ...
+
+    def left() -> None:
+        raise Gone
+
+    office.desk.answer = Answer.YES
+    with pytest.raises(Gone):
+        office.editor.edit_video(FILM, "why", left, title="New")
+    assert office.site.writes == []
+    assert office.events == ["asked", "given up"]
+
+
+def test_undo_puts_the_words_back_and_asks_as_well(office: Office) -> None:
+    before = deepcopy(office.site.videos)
+    office.desk.answer = Answer.YES
+    done = office.editor.edit_video(FILM, "why", nobody_leaves, title="New", description="", tags=())
+    assert "Description" in {c.field for c in office.desk.asked[0].changes}
+
+    office.editor.undo(done.change_id, "back", nobody_leaves)
+
+    assert office.site.videos == before
+    assert len(office.desk.asked) == 2
+    assert office.desk.asked[1].question.startswith("Take back")
+
+
+def test_undo_without_a_change_and_with_a_made_up_one(office: Office) -> None:
+    with pytest.raises(Refused, match="nothing has been changed"):
+        office.editor.undo(None, "back", nobody_leaves)
+    with pytest.raises(Refused, match="no change"):
+        office.editor.undo("../../secrets", "back", nobody_leaves)
+
+
+def test_the_day_has_an_end(office: Office) -> None:
+    office.desk.answer = Answer.YES
+    for i in range(3):
+        office.editor.edit_video(FILM, "why", nobody_leaves, title=f"Take {i}")
+    with pytest.raises(Refused, match="3 a day"):
+        office.editor.edit_video(FILM, "why", nobody_leaves, title="Take 4")
+    assert len(office.desk.asked) == 3
+
+
+def test_other_channels_are_out_of_reach(office: Office) -> None:
+    with pytest.raises(YouTubeError, match="no such video on this channel"):
+        office.editor.edit_video(FOREIGN, "why", nobody_leaves, title="Mine now")
+    assert office.desk.asked == []
+
+
+def test_with_reading_only_nobody_is_even_asked(office: Office) -> None:
+    reader = Editor(YouTube(office.site), office.desk, office.ledger, office.editor.archive, most_a_day=3)
+    with pytest.raises(Refused, match="may only read"):
+        reader.edit_video(FILM, "why", nobody_leaves, title="New")
+    assert office.desk.asked == []
+
+
+@pytest.mark.parametrize(
+    ("words", "why"),
+    [
+        ({"title": " "}, "title is empty"),
+        ({"title": "x" * 101}, "101 characters"),
+        ({"description": "x" * 5001}, "5001 characters"),
+        ({"title": "a <b> c"}, "< or >"),
+        ({"tags": ("x" * 60 + " y",) * 1 + tuple(f"tag number {i:03}" for i in range(40))}, "the tags have"),
+        ({"tags": ("a", "a")}, "each tag once"),
+        ({"title": "The film"}, "nothing would change"),
+    ],
+)
+def test_what_youtube_would_refuse_is_never_asked(office: Office, words: dict[str, object], why: str) -> None:
+    with pytest.raises(Refused, match=why):
+        office.editor.edit_video(FILM, "why", nobody_leaves, **words)  # type: ignore[arg-type]
+    assert office.desk.asked == []
+
+
+def test_places_in_a_long_description(office: Office) -> None:
+    office.desk.answer = Answer.YES
+    swap = Swap("https://example.com/old", "https://example.com/new")
+    office.editor.edit_video(FILM, "why", nobody_leaves, swaps=(swap,))
+    assert office.site.videos[FILM]["snippet"]["description"] == "One line.\n\nMore: https://example.com/new\nBye."
+
+
+@pytest.mark.parametrize(
+    ("find", "why"), [("e", "times"), ("not there", "0 times"), ("One lime.", "closest line is 'One line.'")]
+)
+def test_a_place_that_is_not_clear(office: Office, find: str, why: str) -> None:
+    with pytest.raises(Refused, match=why):
+        office.editor.edit_video(FILM, "why", nobody_leaves, swaps=(Swap(find, "x"),))
+
+
+def test_a_refusal_by_youtube_is_passed_on_and_logged(office: Office) -> None:
+    office.desk.answer = Answer.YES
+    office.site.fail_with = Reply(403, {"error": {"message": "The request cannot be completed"}})
+    with pytest.raises(YouTubeError, match="403: The request cannot be completed"):
+        office.editor.edit_video(FILM, "why", nobody_leaves, title="New")
+    assert office.events[-1] == "not written"
+
+
+words = st.text(st.characters(exclude_characters="<>", exclude_categories=["Cs"]), max_size=60)
+
+
+@settings(suppress_health_check=[HealthCheck.function_scoped_fixture], max_examples=60)
+@given(title=words.filter(lambda t: bool(t.strip())), description=words, tag=st.text("abc xyz", min_size=1, max_size=9))
+def test_for_any_words_shown_and_sent_are_the_same(
+    tmp_path_factory: pytest.TempPathFactory, title: str, description: str, tag: str
+) -> None:
+    home = tmp_path_factory.mktemp("office")
+    site, desk = FakeYouTube(), FakeDesk(Answer.YES)
+    editor = Editor(YouTube(site, site), desk, Ledger(home / "l.jsonl"), Archive(home / "a"), most_a_day=9)
+    tags = (tag,) if tag.strip() else ("t",)
+    editor.edit_video(FILM, "why", nobody_leaves, title=title, description=description, tags=tags)
+    shown = {c.field: c.after for c in desk.asked[0].changes}
+    sent = site.writes[0]["snippet"]
+    assert shown.get("Title", "The film") == sent["title"]
+    assert shown.get("Description", "") == sent["description"] or "Description" not in shown
+    assert sent["categoryId"] == "20"
+    assert sent["defaultAudioLanguage"] == "de"
+
+
+def test_a_long_reason_is_cut_and_stays_on_one_line() -> None:
+    old = VideoText("a", "", ())
+    video = Video("x" * 11, "", "c", "", "public", old, 0, 0, 0)
+    proof = make_proof(video, VideoText("b", "", ()), "?", "line\n" * 200)
+    assert "\n" not in proof.reason
+    assert len(proof.reason) == 300

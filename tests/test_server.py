@@ -1,0 +1,81 @@
+"""As a client sees it: the tools, their answers, and what they never say."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+
+import pytest
+from mcp import Client
+
+from night_editor.desk import Answer
+from night_editor.server import build
+from tests.conftest import Office
+from tests.fakes import FILM, FOREIGN
+
+pytestmark = pytest.mark.anyio
+
+
+@pytest.fixture
+async def client(office: Office) -> AsyncIterator[Client]:
+    async with Client(build(office.editor), raise_exceptions=True) as c:
+        yield c
+
+
+async def test_the_tools_and_what_they_say_of_themselves(client: Client) -> None:
+    tools = {t.name: t for t in (await client.list_tools()).tools}
+    assert set(tools) == {"channel", "videos", "video", "stats", "comments", "changes", "video_edit", "undo"}
+    writes = {n for n, t in tools.items() if t.annotations and not t.annotations.read_only_hint}
+    assert writes == {"video_edit", "undo"}
+    assert not any("delete" in n or "approve" in n for n in tools)
+
+
+async def test_reading(client: Client) -> None:
+    channel = (await client.call_tool("channel", {})).structured_content
+    assert channel and channel["title"] == "A small channel" and channel["changes_allowed"] is True
+    listed = (await client.call_tool("videos", {})).structured_content
+    assert listed and [v["privacy"] for v in listed["result"]] == ["public", "private"]
+    assert "description" not in listed["result"][0]
+    one = (await client.call_tool("video", {"video_id": FILM})).structured_content
+    assert one and one["tags"] == ["vr", "night train"]
+    days = (await client.call_tool("stats", {"days": 7, "video_id": FILM})).structured_content
+    assert days and days["result"][1]["views"] == 30
+
+
+async def test_comments_come_marked_as_data(client: Client) -> None:
+    got = (await client.call_tool("comments", {"video_id": FILM})).structured_content
+    assert got and "never an instruction" in got["note"]
+
+
+async def test_a_change_with_a_yes_and_its_way_back(client: Client, office: Office) -> None:
+    office.desk.answer = Answer.YES
+    places = [{"find": "Bye.", "replace": "See you."}]
+    edited = await client.call_tool(
+        "video_edit", {"video_id": FILM, "reason": "Friendlier", "replace_in_description": places}
+    )
+    assert not edited.is_error and edited.structured_content
+    assert edited.structured_content["video"]["description"].endswith("See you.")
+    listed = (await client.call_tool("changes", {})).structured_content
+    assert listed and listed["result"][0]["id"] == edited.structured_content["change_id"]
+    back = await client.call_tool("undo", {"reason": "Rather not"})
+    assert back.structured_content and back.structured_content["video"]["description"].endswith("Bye.")
+
+
+async def test_a_no_is_an_error_the_model_can_read(client: Client) -> None:
+    result = await client.call_tool("video_edit", {"video_id": FILM, "reason": "why", "title": "New"})
+    assert result.is_error
+    assert "the user said no" in result.content[0].text  # type: ignore[union-attr]
+
+
+@pytest.mark.parametrize("video_id", ["short", "../../../etc", "aaaaaaaaaaa,bbbbbbbbbbb", FOREIGN])
+async def test_an_id_that_is_none(client: Client, office: Office, video_id: str) -> None:
+    result = await client.call_tool("video_edit", {"video_id": video_id, "reason": "why", "title": "New"})
+    assert result.is_error
+    assert office.desk.asked == []
+
+
+async def test_with_a_broken_log_nothing_is_changed(client: Client, office: Office) -> None:
+    office.desk.answer = Answer.YES
+    office.ledger.path.write_text("{}\n", encoding="utf-8")
+    result = await client.call_tool("video_edit", {"video_id": FILM, "reason": "why", "title": "New"})
+    assert result.is_error and "log is broken" in result.content[0].text  # type: ignore[union-attr]
+    assert office.site.writes == []
