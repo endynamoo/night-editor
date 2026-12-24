@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 import tkinter as tk
 from datetime import datetime
 from tkinter import font as tkfont
@@ -36,7 +37,7 @@ class Window:
         self.said = "nobody"
         self._all = self._left = seconds
         self.look = look = edition or (NIGHT if system_is_dark() else DAY)
-        self.root = root = tk.Tk()
+        self.root = root = _open()
         root.attributes("-alpha", 0.0)  # until everything is in its place
         root.title("Night Editor")
         root.configure(bg=look.paper)
@@ -380,6 +381,16 @@ class Window:
         room = max(0, most - root.winfo_reqheight()) // line
         for text in self._columns:
             text.configure(height=min(wanted, LINES_LEAST + room, LINES_MOST))
+
+
+def _open() -> tk.Tk:
+    """A window. On a busy Windows the first try can fail to find tkinter's own files; without a screen all do."""
+    for _ in range(3):
+        try:
+            return tk.Tk()
+        except tk.TclError:
+            time.sleep(0.3)
+    return tk.Tk()
 
 
 def _pixels(text: tk.Text) -> int:

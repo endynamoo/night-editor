@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import tkinter as tk
 from collections.abc import Callable, Iterator
 
@@ -29,6 +30,8 @@ def opened() -> Iterator[Callable[[Proof], Window]]:
         try:
             windows.append(Window(proof, 60, NIGHT if len(windows) % 2 else DAY))
         except tk.TclError as error:
+            if "CI" in os.environ:
+                raise
             pytest.skip(f"no screen here: {error}")
         return windows[-1]
 
