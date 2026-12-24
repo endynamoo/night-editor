@@ -2,7 +2,7 @@
 
 **Your AI works on your YouTube channel. You are the night editor: nothing goes to print without your yes.**
 
-Night Editor is an [MCP](https://modelcontextprotocol.io) server for Claude Code, Claude Desktop and other AI programs. The AI can read your channel:
+Night Editor is an [MCP](https://modelcontextprotocol.io) server, built for Claude Code; other programs that start MCP servers should work as well. The AI can read your channel:
 videos, statistics, comments. When it wants to change a title, a description or tags, a window opens on your screen with the old text beside the new
 one, and waits.
 
