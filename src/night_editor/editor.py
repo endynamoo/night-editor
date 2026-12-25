@@ -860,6 +860,12 @@ def _no(answer: Answer) -> str:
             return "the user said no. Do not ask for the same change again; ask them what they would like instead"
         case Answer.NOBODY:
             return "nobody answered, so nothing was changed. Ask the user whether they are there before you try again"
+        case Answer.ASLEEP:
+            return (
+                "the time ran out while Yes was still asleep, so nothing was changed. It wakes up only when everything "
+                "has been on the screen: perhaps the user was away, perhaps they could not get it to wake. Ask them "
+                "what the line at the bottom left of the window said"
+            )
         case _:
             return (
                 "the question could not be shown on the screen, so nothing was changed. "
