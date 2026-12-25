@@ -149,6 +149,7 @@ class FakeYouTube:
         self.before_write: dict[str, Any] | None = None
         self.lose_the_answer = False
         self.deaf = 0  # so many reads after a write get no answer
+        self.tags_late = 0  # so many reads of a new video come without its tags
         self.late = 0  # so many reads after a write still get the old state
         self.picture = self.cached = jpeg("navy")
         self.looked: list[str] = []
@@ -278,7 +279,11 @@ class FakeYouTube:
 
     def _item_now(self, video_id: str) -> dict[str, Any]:
         numbers = {"viewCount": "541", "likeCount": "9", "commentCount": "1"}
-        return {"id": video_id, "etag": self._etag(video_id), "statistics": numbers, **self.videos[video_id]}
+        item = {"id": video_id, "etag": self._etag(video_id), "statistics": numbers, **self.videos[video_id]}
+        if video_id == NEW and self.tags_late:
+            self.tags_late -= 1
+            item["snippet"] = {k: v for k, v in item["snippet"].items() if k != "tags"}
+        return item
 
     def _channel(self) -> dict[str, Any]:
         return {

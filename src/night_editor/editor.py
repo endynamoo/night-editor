@@ -41,6 +41,7 @@ from night_editor.youtube import (
 
 REASON_MOST = 300
 READ_BACK_TRIES = 4
+READ_BACK_TRIES_UPLOAD, UPLOAD_PAUSE = 15, 5  # the tags of a new video come half a minute after the rest
 MANY = 10_000
 ALIKE = 0.8  # with less in common, a line is not one that was meant
 SWAPS_MOST = 50
@@ -808,7 +809,8 @@ class Editor:
             if plan.video and plan.old_picture is not None:  # there is nothing to compare it with, letter by letter
                 return Done(cutting.id, plan.video, "sent as approved")
 
-        after, done = self._read_back(about["video"], plan.is_done) if about["video"] else (None, False)
+        tries, wait = (READ_BACK_TRIES_UPLOAD, UPLOAD_PAUSE) if plan.new == "video" else (READ_BACK_TRIES, 1)
+        after, done = self._read_back(about["video"], plan.is_done, tries, wait) if about["video"] else (None, False)
         if after is not None and done:
             if lost:
                 self.ledger.append("written", **about, **plan.made, why=str(lost))
@@ -834,13 +836,15 @@ class Editor:
             f"show them how it is now, and {plan.way_out}"
         )
 
-    def _read_back(self, video_id: str, is_done: Callable[[Video], bool]) -> tuple[Video | None, bool]:
+    def _read_back(
+        self, video_id: str, is_done: Callable[[Video], bool], tries: int, wait: float
+    ) -> tuple[Video | None, bool]:
         """The video as it is after the change, and whether that is what was approved. YouTube can take a moment to
         show what it has just accepted."""
         now = None
-        for turn in range(1 + READ_BACK_TRIES):
+        for turn in range(1 + tries):
             if turn:
-                self._pause(1)
+                self._pause(wait)
             try:
                 seen = self.youtube.video(video_id)
                 done = is_done(seen)

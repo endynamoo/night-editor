@@ -6,6 +6,7 @@
   larger than it could be. The video now takes the room that is left, and if that is not enough, the window takes the whole height of the screen.
 - When the time runs out while "Yes" was still asleep, the AI is told so. Before, it could only think that you were away.
 - A picture for a new video was refused when YouTube, a minute after the upload, had picked another one of its own in the meantime.
+- An upload was called "not as approved" because YouTube shows the tags of a new video only half a minute after the rest. It is given more time now.
 
 ## 0.3.0 (2026-12-24)
 

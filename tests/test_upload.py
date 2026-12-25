@@ -495,3 +495,20 @@ def test_who_leaves_during_an_upload_leaves_no_video(line: Line, file: Path) -> 
     with pytest.raises(Gone):
         send(look_at(str(file)), left)
     assert len(line.got) < line.size
+
+
+# --- Found on the real channel (2026-12-24): a false alarm ----------------------------------------------------------
+
+
+def test_the_tags_of_a_new_video_may_come_half_a_minute_later(office: Office, file: Path) -> None:
+    office.desk.answer, office.site.tags_late = Answer.YES, 8
+    assert office.editor.upload(str(file), TEXT, "why", nobody_leaves).state == "as approved"
+    assert 30 <= sum(office.waited) <= 80
+    assert office.events[-1] == "written"
+
+
+def test_tags_that_never_come_are_told(office: Office, file: Path) -> None:
+    office.desk.answer, office.site.tags_late = Answer.YES, 999
+    with pytest.raises(Refused, match="does not read as approved"):
+        office.editor.upload(str(file), TEXT, "why", nobody_leaves)
+    assert sum(office.waited) < 100
