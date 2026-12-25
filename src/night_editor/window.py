@@ -46,7 +46,8 @@ EDGE: Final = 28
 INSET: Final = 14
 PICTURE_HIGH: Final = 300
 VIDEO_WIDE, VIDEO_HIGH, VIDEO_LEAST = 380, 440, 150
-ROUND_IT: Final = 440  # what stands above and below the video at the most
+MOST: Final = 0.9  # of the screen's height
+TITLE_BAR: Final = 44
 BETWEEN: Final = 18
 
 
@@ -236,46 +237,72 @@ class Window:
 
     def _beside_the_video(self, body: tk.Frame, proof: Proof) -> tk.Frame:
         """The video on the left, moving if its file is here. Gives back the place for the rest, on its right."""
-        look, fonts, unit = self.look, self.fonts, self.root.winfo_fpixels("1i") / 96
-        room = self.root.winfo_screenheight() * 0.9 - ROUND_IT * unit
-        high = round(min(VIDEO_HIGH * unit, max(VIDEO_LEAST * unit, room)))
+        look, fonts, moving = self.look, self.fonts, proof.moving
         side = tk.Frame(body, bg=look.paper)
         side.pack(side="left", fill="y", padx=(0, BETWEEN))
         sheet = self._sheet(side, "Video", grows=False)
-        if proof.moving:
-            size = _within(proof.moving.width, proof.moving.height, round(VIDEO_WIDE * unit), high)
-            least = round(VIDEO_LEAST * unit)
-            self.screen = Screen(sheet, look, fonts.small, proof.moving, size, least, self._look_around)
-            self.screen.pack(padx=INSET, pady=(INSET, 0))
-            wide = size[0]
-        else:
-            drawn = _photo(self.root, proof.still, round(VIDEO_WIDE * unit), high)
-            place = tk.Label(sheet, image=drawn, bg=look.sheet, borderwidth=0)
-            place.pack(padx=INSET, pady=(INSET, 0))
-            self._drawn.append((place, drawn))
-            wide = drawn.width()
-        wide = max(wide, round(VIDEO_LEAST * unit))
-        said = [proof.moving.file, proof.video.about, proof.video.settings] if proof.moving and proof.video else []
+        said = [moving.file, proof.video.about, proof.video.settings] if moving and proof.video else []
+        words = []
         for i, text in enumerate(said):
-            words = self._label(sheet, reveal(text), fonts.small, "" if i < len(said) - 1 else look.soft, look.sheet)
-            words.configure(wraplength=wide)
-            words.pack(fill="x", padx=INSET, pady=(8 if i == 0 else 2, 0))
+            label = self._label(sheet, reveal(text), fonts.small, "" if i < len(said) - 1 else look.soft, look.sheet)
+            label.pack(fill="x", padx=INSET, pady=(8 if i == 0 else 2, 0))
+            words.append(label)
         buttons = tk.Frame(sheet, bg=look.sheet)
         buttons.pack(fill="x", padx=INSET, pady=INSET)
-        if moving := proof.moving:
-            Button(buttons, look, fonts.bold, "Play", self._once_awake(lambda: _play(moving.file)), strong=False).pack(
-                side="left"
-            )
+        if moving:
+            play = Button(buttons, look, fonts.bold, "Play", self._once_awake(lambda: _play(moving.file)), strong=False)
+            play.pack(side="left")
         if proof.url:
             watch = Button(
                 buttons, look, fonts.bold, "Watch", self._once_awake(lambda: _watch(proof.url)), strong=False
             )
-            watch.pack(side="left", padx=(BETWEEN if proof.moving else 0, 0))
+            watch.pack(side="left", padx=(BETWEEN if moving else 0, 0))
+
+        shape = (moving.width, moving.height) if moving else _shape(proof.still)
+        size, least = self._size_of_the_video(side, words, shape)
+        picture: tk.Widget
+        if moving:
+            picture = self.screen = Screen(sheet, look, fonts.small, moving, size, least, self._look_around)
+        else:
+            drawn = _photo(self.root, proof.still, *size)
+            picture = tk.Label(sheet, image=drawn, bg=look.sheet, borderwidth=0)
+            self._drawn.append((picture, drawn))
+        picture.pack(padx=INSET, pady=(INSET, 0), before=words[0] if words else buttons)
         self.root.update_idletasks()
         self._column = side.winfo_reqwidth() + BETWEEN
         rest = tk.Frame(body, bg=look.paper)
         rest.pack(side="left", fill="both", expand=True)
         return rest
+
+    def _size_of_the_video(
+        self, side: tk.Frame, words: list[tk.Label], shape: tuple[int, int]
+    ) -> tuple[tuple[int, int], int]:
+        """As large as there is room for, now that all that stands around it is there and can be measured. It was a
+        guess once: one more line above, and nobody could say yes. Also how wide its column is at least."""
+        root, unit = self.root, self.root.winfo_fpixels("1i") / 96
+        wide, full, least = (round(n * unit) for n in (VIDEO_WIDE, VIDEO_HIGH, VIDEO_LEAST))
+        bar = INSET + max(14, self.fonts.small.metrics("linespace"))
+        most = int(root.winfo_screenheight() * MOST)
+        root.geometry(f"{_width(root)}x{most}+0+0")
+
+        def fitting() -> tuple[int, int]:
+            root.update()  # what wraps knows its lines only now
+            room, high = most - root.winfo_reqheight() + side.winfo_reqheight(), full
+            while True:
+                size = _within(*shape, wide, high)
+                for label in words:
+                    label.configure(wraplength=max(size[0], least))
+                root.update_idletasks()
+                over = side.winfo_reqheight() + bar + size[1] - room
+                if over <= 0 or high <= least:
+                    return size
+                high = max(least, min(high, size[1]) - over)
+
+        size = fitting()
+        if size != _within(*shape, wide, full):  # the name of the paper is the first to go
+            self._top.pack_forget()
+            size = fitting()
+        return size, least
 
     def _new_title(self, sheet: tk.Frame, change: Change) -> None:
         sheet.columnconfigure(0, weight=1)
@@ -494,7 +521,7 @@ class Window:
 
     def _tick(self) -> None:
         if self._left <= 0:
-            self._answer("nobody")
+            self._answer("nobody" if self._yes.awake else "asleep")
             return
         left = f"{self._left // 60}:{self._left % 60:02d}"
         said = (
@@ -520,7 +547,7 @@ class Window:
         """As high as the texts need, now that it is known where their lines break, and never higher than the screen."""
         wide, high = root.winfo_screenwidth(), root.winfo_screenheight()
         unit = root.winfo_fpixels("1i") / 96
-        w, most = _width(root), int(high * 0.9)
+        w, most = _width(root), int(high * MOST)
         self._width = w
         root.geometry(f"{w}x{most}+{(wide - w) // 2}+0")
         root.update()
@@ -531,8 +558,10 @@ class Window:
             self._top.pack_forget()
             self._share_out(root, most)
         root.update_idletasks()
+        if root.winfo_reqheight() > most:  # then all of the screen, rather than a Yes that never wakes
+            most = max(most, high - int(TITLE_BAR * unit))
         h = min(root.winfo_reqheight(), most)
-        root.geometry(f"{w}x{h}+{(wide - w) // 2}+{(high - h) // 3}")
+        root.geometry(f"{w}x{h}+{(wide - w) // 2}+{max(0, high - int(TITLE_BAR * unit) - h) // 3}")
         root.minsize(int(640 * unit), int(380 * unit))
         root.attributes("-topmost", True)
         if self.look is NIGHT:
@@ -564,6 +593,11 @@ def _within(width: int, height: int, wide: int, high: int) -> tuple[int, int]:
     """The largest of the same shape that fits."""
     scale = min(wide / width, high / height)
     return max(2, round(width * scale)), max(2, round(height * scale))
+
+
+def _shape(data: str) -> tuple[int, int]:
+    with Image.open(BytesIO(base64.b64decode(data, validate=True)), formats=KINDS) as image:
+        return image.size
 
 
 def _photo(root: tk.Tk, data: str, wide: int, high: int) -> tk.PhotoImage:

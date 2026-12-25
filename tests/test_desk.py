@@ -39,7 +39,14 @@ def window(tmp_path: Path, code: str) -> list[str]:
 
 
 @pytest.mark.parametrize(
-    ("word", "answer"), [("yes", Answer.YES), ("no", Answer.NO), ("nobody", Answer.NOBODY), ("maybe", Answer.BROKEN)]
+    ("word", "answer"),
+    [
+        ("yes", Answer.YES),
+        ("no", Answer.NO),
+        ("nobody", Answer.NOBODY),
+        ("asleep", Answer.ASLEEP),
+        ("maybe", Answer.BROKEN),
+    ],
 )
 def test_the_words_of_the_window(tmp_path: Path, word: str, answer: Answer) -> None:
     assert WindowDesk(20, window(tmp_path, _READS + _PRINT % repr(word))).ask(PROOF, nobody_leaves) is answer

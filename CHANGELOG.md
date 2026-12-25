@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.1 (2026-12-24)
+
+- **"Yes" could not wake up** beside an upright video with two links in its description: the video was one line too tall, and the window asked to be made
+  larger than it could be. The video now takes the room that is left, and if that is not enough, the window takes the whole height of the screen.
+- When the time runs out while "Yes" was still asleep, the AI is told so. Before, it could only think that you were away.
+- A picture for a new video was refused when YouTube, a minute after the upload, had picked another one of its own in the meantime.
+- An upload was called "not as approved" because YouTube shows the tags of a new video only half a minute after the rest. It is given more time now.
+
 ## 0.3.0 (2026-12-24)
 
 - **Answers:** `comment_write` writes a comment under one of your own videos, or an answer to one. The window shows what it answers, in whose name it goes out,

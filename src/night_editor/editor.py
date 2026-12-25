@@ -41,6 +41,7 @@ from night_editor.youtube import (
 
 REASON_MOST = 300
 READ_BACK_TRIES = 4
+READ_BACK_TRIES_UPLOAD, UPLOAD_PAUSE = 15, 5  # the tags of a new video come half a minute after the rest
 MANY = 10_000
 ALIKE = 0.8  # with less in common, a line is not one that was meant
 SWAPS_MOST = 50
@@ -726,6 +727,12 @@ class Editor:
         old = self.youtube.picture(video)
         proof = picture_proof(video, old, new, source, question, reason)
         (shown,) = proof.pictures
+
+        def same(now: Video) -> bool:
+            """Of a new video YouTube picks one picture after the other, by itself. That is nobody's change."""
+            picked = not video.own_picture and not now.own_picture
+            return picked or self.youtube.picture(now) == old
+
         plan = _Plan(
             tool=tool,
             video=video,
@@ -733,7 +740,7 @@ class Editor:
             wish=hashlib.sha256(f"{video.id} picture ".encode() + new.data).hexdigest(),
             before={"thumbnail": shown.about_before},
             after={"thumbnail": shown.about_after},
-            is_still=lambda: self._is_still(video, lambda now: self.youtube.picture(now) == old),
+            is_still=lambda: self._is_still(video, same),
             write=lambda: self.youtube.write_picture(video, new.data),
             is_done=lambda now: self.youtube.picture(now) != old,  # YouTube draws its own sizes from ours
             old_picture=old,
@@ -802,7 +809,8 @@ class Editor:
             if plan.video and plan.old_picture is not None:  # there is nothing to compare it with, letter by letter
                 return Done(cutting.id, plan.video, "sent as approved")
 
-        after, done = self._read_back(about["video"], plan.is_done) if about["video"] else (None, False)
+        tries, wait = (READ_BACK_TRIES_UPLOAD, UPLOAD_PAUSE) if plan.new == "video" else (READ_BACK_TRIES, 1)
+        after, done = self._read_back(about["video"], plan.is_done, tries, wait) if about["video"] else (None, False)
         if after is not None and done:
             if lost:
                 self.ledger.append("written", **about, **plan.made, why=str(lost))
@@ -828,13 +836,15 @@ class Editor:
             f"show them how it is now, and {plan.way_out}"
         )
 
-    def _read_back(self, video_id: str, is_done: Callable[[Video], bool]) -> tuple[Video | None, bool]:
+    def _read_back(
+        self, video_id: str, is_done: Callable[[Video], bool], tries: int, wait: float
+    ) -> tuple[Video | None, bool]:
         """The video as it is after the change, and whether that is what was approved. YouTube can take a moment to
         show what it has just accepted."""
         now = None
-        for turn in range(1 + READ_BACK_TRIES):
+        for turn in range(1 + tries):
             if turn:
-                self._pause(1)
+                self._pause(wait)
             try:
                 seen = self.youtube.video(video_id)
                 done = is_done(seen)
@@ -860,6 +870,12 @@ def _no(answer: Answer) -> str:
             return "the user said no. Do not ask for the same change again; ask them what they would like instead"
         case Answer.NOBODY:
             return "nobody answered, so nothing was changed. Ask the user whether they are there before you try again"
+        case Answer.ASLEEP:
+            return (
+                "the time ran out while Yes was still asleep, so nothing was changed. It wakes up only when everything "
+                "has been on the screen: perhaps the user was away, perhaps they could not get it to wake. Ask them "
+                "what the line at the bottom left of the window said"
+            )
         case _:
             return (
                 "the question could not be shown on the screen, so nothing was changed. "

@@ -99,7 +99,12 @@ def test_pictures_and_words_share_the_limit_of_a_day(office: Office, file: Path)
 
 def test_somebody_else_was_faster(office: Office, file: Path) -> None:
     office.desk.answer = Answer.YES
-    office.desk.meanwhile = lambda: setattr(office.site, "picture", jpeg("white"))
+
+    def by_somebody() -> None:
+        office.site.picture = jpeg("white")
+        office.site.videos[FILM].setdefault("contentDetails", {})["hasCustomThumbnail"] = True
+
+    office.desk.meanwhile = by_somebody
     with pytest.raises(Refused, match="while the question was open"):
         set_it(office, file)
     assert office.site.pictures_sent == []
@@ -405,3 +410,14 @@ def test_a_picture_without_an_answer_from_the_place_it_is_at(office: Office, fil
         set_it(office, file)
     assert not isinstance(said.value, NoAnswer)
     assert office.desk.asked == []
+
+
+# --- Found on the real channel (2026-12-24): a yes that came to nothing ---------------------------------------------
+
+
+def test_youtube_may_pick_another_picture_while_the_window_is_open(office: Office, file: Path) -> None:
+    """A minute after an upload it still does, and nobody has changed anything."""
+    office.desk.answer = Answer.YES
+    office.desk.meanwhile = lambda: setattr(office.site, "picture", jpeg("green"))
+    assert set_it(office, file)
+    assert len(office.site.pictures_sent) == 1

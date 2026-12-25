@@ -26,6 +26,7 @@ class Answer(Enum):
     YES = "yes"
     NO = "no"
     NOBODY = "nobody answered in time"
+    ASLEEP = "the time ran out before a yes was possible"
     BROKEN = "the question could not be shown"
 
 
@@ -139,4 +140,5 @@ class WindowDesk:
             return Answer.BROKEN
         if code != 0 or not same:
             return Answer.BROKEN
-        return {"yes": Answer.YES, "no": Answer.NO, "nobody": Answer.NOBODY}.get(word, Answer.BROKEN)
+        known = {"yes": Answer.YES, "no": Answer.NO, "nobody": Answer.NOBODY, "asleep": Answer.ASLEEP}
+        return known.get(word, Answer.BROKEN)

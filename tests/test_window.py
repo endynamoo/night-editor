@@ -532,3 +532,38 @@ def test_nothing_hides_below_empty_lines(opened: Callable[[Proof], Window]) -> N
 def test_what_is_hidden_in_a_strangers_comment_is_written_out(opened: Callable[[Proof], Window]) -> None:
     w = opened(an_answer("A viewer:\nNi\u200bce", "Yes!"))
     assert "Ni\u27e8" in w._quoted[0].get("1.0", "end")
+
+
+# --- Found on the real channel (2026-12-24): a Yes that could not wake ----------------------------------------------
+
+
+def an_upload(tmp_path: Path, size: tuple[int, int], links: int) -> Proof:
+    film = real_film(tmp_path / "a rather long name, as the names of films are.mp4", size=size)
+    m = Moving(str(film), hashlib.sha256(film.read_bytes()).hexdigest(), *size, 2)
+    words = "\n".join(["What it is about.", *(f"More of it: https://example.com/{i}" for i in range(links)), "Bye."])
+    changes = (Change("Title", "", "A film"), Change("Description", "", words), Change("Tags", "", FEW))
+    about = NewVideo("1080 x 1920, 0:11 long, 21.7 MB", "Gaming, spoken language en-US, words in en, not made for kids")
+    return Proof("Upload this video?", "It goes up as private", "", changes, "why " * 12, video=about, moving=m)
+
+
+@pytest.mark.parametrize("links", [0, 1, 2, 4])
+@pytest.mark.parametrize("size", [(180, 320), (320, 180)])
+def test_the_video_leaves_room_for_whatever_stands_above_it(
+    opened: Callable[[Proof], Window], tmp_path: Path, size: tuple[int, int], links: int
+) -> None:
+    """One link more was one line more, and the window asked to be made larger than it could be."""
+    w = opened(an_upload(tmp_path, size, links))
+    wait(w, SLEEP_MS + 200)
+    assert is_awake(w), w._hint
+    assert w.root.winfo_height() <= w.root.winfo_screenheight()
+
+
+def test_when_the_time_runs_out_it_says_whether_yes_was_awake(opened: Callable[[Proof], Window]) -> None:
+    for proof, said in ((SPREAD, "asleep"), (DEMO, "nobody")):
+        w = opened(proof)
+        wait(w, SLEEP_MS + 200)
+        assert is_awake(w) is (said == "nobody")
+        w._left = 0
+        w._tick()
+        answer, w.said = w.said, "it is closed already"
+        assert answer == said
