@@ -726,6 +726,12 @@ class Editor:
         old = self.youtube.picture(video)
         proof = picture_proof(video, old, new, source, question, reason)
         (shown,) = proof.pictures
+
+        def same(now: Video) -> bool:
+            """Of a new video YouTube picks one picture after the other, by itself. That is nobody's change."""
+            picked = not video.own_picture and not now.own_picture
+            return picked or self.youtube.picture(now) == old
+
         plan = _Plan(
             tool=tool,
             video=video,
@@ -733,7 +739,7 @@ class Editor:
             wish=hashlib.sha256(f"{video.id} picture ".encode() + new.data).hexdigest(),
             before={"thumbnail": shown.about_before},
             after={"thumbnail": shown.about_after},
-            is_still=lambda: self._is_still(video, lambda now: self.youtube.picture(now) == old),
+            is_still=lambda: self._is_still(video, same),
             write=lambda: self.youtube.write_picture(video, new.data),
             is_done=lambda now: self.youtube.picture(now) != old,  # YouTube draws its own sizes from ours
             old_picture=old,

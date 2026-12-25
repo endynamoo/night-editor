@@ -565,4 +565,5 @@ def test_when_the_time_runs_out_it_says_whether_yes_was_awake(opened: Callable[[
         assert is_awake(w) is (said == "nobody")
         w._left = 0
         w._tick()
-        assert w.said == said
+        answer, w.said = w.said, "it is closed already"
+        assert answer == said

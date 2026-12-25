@@ -2,7 +2,7 @@
 
 import sys
 
-__version__ = "0.3.0"
+__version__ = "0.3.1"
 
 # Parts of libraries that have a known hole and that nothing here needs. They cannot be loaded any more, not even by
 # another library in the same program: an `import` of them fails. This stands here because it has to come first.
