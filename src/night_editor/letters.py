@@ -26,17 +26,16 @@ State = Literal["open", "later", "done", "answered", "old"]
 
 KEPT: Final = timedelta(days=30)  # YouTube's rule: what a program keeps for longer, it has to have looked up again
 STALE: Final = timedelta(days=7)  # until all answers of a long thread are read again, though their number is the same
+OVERDUE: Final = timedelta(days=14)  # by then at the latest: after 30 days all of it would be new
 SHOWS_LATE: Final = timedelta(days=1)  # YouTube may take a while to list an answer; until then we take our word for it
 _VERSION: Final = 1
 _BUSY: Final = 10  # seconds, while another session writes
 _ORDER: Final[tuple[State, ...]] = ("open", "later", "done", "old", "answered")  # what a thread is, by what is in it
 _TABLES: Final = (
     "CREATE TABLE thread (id TEXT PRIMARY KEY, replies INTEGER NOT NULL, state TEXT NOT NULL, due TEXT NOT NULL, "
-    "by_hand TEXT NOT NULL, read TEXT NOT NULL) WITHOUT ROWID",
+    "ours TEXT NOT NULL, read TEXT NOT NULL) WITHOUT ROWID",
     "CREATE TABLE letter (id TEXT PRIMARY KEY, seal TEXT NOT NULL, state TEXT NOT NULL, due TEXT NOT NULL, "
-    "thread TEXT NOT NULL, at TEXT NOT NULL) WITHOUT ROWID",
-    "CREATE TABLE sent (letter TEXT NOT NULL, words TEXT NOT NULL, seal TEXT NOT NULL, at TEXT NOT NULL, "
-    "comment TEXT NOT NULL, thread TEXT NOT NULL, PRIMARY KEY (letter, words)) WITHOUT ROWID",
+    "since TEXT NOT NULL, thread TEXT NOT NULL, at TEXT NOT NULL, read TEXT NOT NULL) WITHOUT ROWID",
     "CREATE TABLE looked (at TEXT NOT NULL, all_shown_before TEXT NOT NULL)",
     f"PRAGMA user_version = {_VERSION}",
 )
@@ -51,7 +50,7 @@ class _Thread:
     replies: int
     state: State
     due: str  # when something in it comes back
-    by_hand: str  # when the channel's last word in it was written that did not go through here
+    ours: str  # when the channel's last word in it was written
     read: str  # when all of it was read
 
 
@@ -60,20 +59,20 @@ class _Letter:
     seal: str
     state: State
     due: str
+    since: str  # answers from before this do not count: the user wanted to come back to it
 
 
 @dataclass(frozen=True, slots=True)
-class _Sent:
-    """An answer that went through here, noted before it went. It settles the one comment that stood in the window."""
+class Sent:
+    """An answer that went out through here, or was about to. It settles the one comment that stood in the window."""
 
     letter: str
     words: str
-    seal: str
     at: str
-    comment: str  # its own id, once it is known
+    comment: str = ""  # its own id, if YouTube has told it
 
     def is_that(self, comment: Comment) -> bool:
-        return comment.id == self.comment if self.comment else _hash(bare(comment.text)) == self.words
+        return comment.id == self.comment if self.comment else bare(comment.text) == bare(self.words)
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,9 +80,10 @@ class Sorted:
     """A thread, and what became of each comment in it that is not the channel's own."""
 
     thread: Comment
-    by_hand: str
+    ours: str
     states: dict[str, State]
     new: frozenset[str]  # open, and not shown before
+    unproven: frozenset[str]  # answered, but YouTube does not show the answer yet
 
     @property
     def open(self) -> tuple[Comment, ...]:
@@ -100,10 +100,11 @@ class Memory:
 
     now: str
     stale: str = ""  # what was read before this has to be read again
+    overdue: str = ""
     just_sent: str = ""
     threads: dict[str, _Thread] = field(default_factory=dict)
     letters: dict[str, _Letter] = field(default_factory=dict)
-    sent: dict[str, list[_Sent]] = field(default_factory=dict)  # by thread
+    sent: list[Sent] = field(default_factory=list)  # out of the log
     lost_before: str = ""  # what is older was shown, and what became of it had to be forgotten
 
     def urgency(self, thread: Comment, me: str) -> int | None:
@@ -119,34 +120,46 @@ class Memory:
             return 1
         return 2 if known.read < self.stale else None
 
+    def is_overdue(self, thread: Comment) -> bool:
+        known = self.threads.get(thread.id)
+        return known is not None and known.read < self.overdue
+
     def sort(self, thread: Comment, me: str) -> Sorted:
         """What is open in a thread that has all its answers with it."""
-        ours = [c for c in thread.thread if c.author_id == me]
-        theirs = [c for c in thread.thread if c.author_id != me]
-        sent = self.sent.get(thread.id, [])
+        ours = sorted((c for c in thread.thread if c.author_id == me), key=lambda c: c.at)
+        theirs = {c.id: c for c in thread.thread if c.author_id != me}
+        sent = [s for s in self.sent if thread_of(s.letter) == thread.id]  # what it was for may be deleted
         by_hand = max((c.at for c in ours if not any(s.is_that(c) for s in sent)), default="")
-        settled = {(s.letter, s.seal) for s in sent if s.at > self.just_sent or any(map(s.is_that, ours))}
-        last = max((c.at for c in ours), default="")
-        states = {c.id: self._state(c, self.threads.get(thread.id), by_hand, last, settled) for c in theirs}
-        new = frozenset(c.id for c in theirs if states[c.id] == "open" and self._known(c) is None)
-        return Sorted(thread, by_hand, states, new)
+        answers = {s.letter: c.at for c in ours for s in sent if s.is_that(c)}
+
+        known, last = self.threads.get(thread.id), ours[-1].at if ours else ""
+        states = {own: self._state(c, known, by_hand, last, answers.get(own, "")) for own, c in theirs.items()}
+        fresh = {
+            s.letter for s in sent if s.letter in theirs and s.at > max(self.just_sent, self._since(theirs[s.letter]))
+        }
+        unproven = frozenset(own for own in fresh if states[own] == "open")
+        states |= dict.fromkeys(unproven, "answered")
+        new = frozenset(own for own, c in theirs.items() if states[own] == "open" and self._known(c) is None)
+        return Sorted(thread, last, states, new, unproven)
 
     def _known(self, comment: Comment) -> _Letter | None:
         """YouTube lets people rewrite a comment. Then it is another one."""
         letter = self.letters.get(comment.id)
         return letter if letter and letter.seal == seal(comment) else None
 
-    def _state(
-        self, comment: Comment, thread: _Thread | None, by_hand: str, last: str, settled: set[tuple[str, str]]
-    ) -> State:
+    def _since(self, comment: Comment) -> str:
+        letter = self._known(comment)
+        return max(comment.edited, letter.since if letter else "")
+
+    def _state(self, comment: Comment, thread: _Thread | None, by_hand: str, last: str, answered: str) -> State:
         letter = self._known(comment)
         there_still = last >= comment.at  # unless the user has deleted their answer
         if letter and (letter.state in {"done", "old"} or (letter.state == "answered" and there_still)):
             return letter.state
         # Whoever writes in a thread has read what stood there. Only a word newer than the last one we knew says so: a
         # comment YouTube had held back shows up late, behind an answer that was not meant for it.
-        read = comment.edited < by_hand and (thread is None or thread.by_hand < by_hand)
-        if read or (comment.id, seal(comment)) in settled:
+        read = comment.edited < by_hand and (thread is None or thread.ours < by_hand)
+        if read or answered > self._since(comment):
             return "answered"
         if letter and letter.state == "later" and letter.due > self.now:
             return "later"
@@ -155,13 +168,10 @@ class Memory:
         return "open"
 
 
-def _hash(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()[:16]
-
-
 def seal(comment: Comment) -> str:
     """This comment in this wording: to notice that it was rewritten, without keeping what it says."""
-    return _hash(f"{comment.id}\n{comment.picture}\n{bare(comment.text)}")
+    said = f"{comment.id}\n{comment.picture}\n{bare(comment.text)}"
+    return hashlib.sha256(said.encode("utf-8", "surrogatepass")).hexdigest()[:16]
 
 
 def as_written(when: datetime) -> str:
@@ -252,18 +262,20 @@ class Letters:
         """What is known, but for what was not looked up again for too long."""
         now = self.now()
         too_old = as_written(now - KEPT)
-        memory = Memory(as_written(now), as_written(now - STALE), as_written(now - SHOWS_LATE))
+        memory = Memory(
+            now=as_written(now),
+            stale=as_written(now - STALE),
+            overdue=as_written(now - OVERDUE),
+            just_sent=as_written(now - SHOWS_LATE),
+        )
         with self._open() as base:
             base.execute("DELETE FROM thread WHERE read < ?", (too_old,))
-            for table in ("letter", "sent"):
-                base.execute(f"DELETE FROM {table} WHERE thread NOT IN (SELECT id FROM thread)")  # noqa: S608
+            base.execute("DELETE FROM letter WHERE read < ? OR thread NOT IN (SELECT id FROM thread)", (too_old,))
             if self._aside.is_file() and self._aside.stat().st_mtime < (now - KEPT).timestamp():
                 self._aside.unlink()
             for at, all_shown_before in base.execute("SELECT at, all_shown_before FROM looked"):
                 memory.lost_before = all_shown_before if at < too_old else ""
             memory.threads, memory.letters = _threads_in(base), _letters_in(base)
-            for thread, *sent in base.execute("SELECT thread, letter, words, seal, at, comment FROM sent"):
-                memory.sent.setdefault(thread, []).append(_Sent(*sent))
         return memory
 
     def keep(self, memory: Memory, found: Iterable[Sorted], shown: set[str], whole: str | None) -> None:
@@ -299,24 +311,27 @@ class Letters:
             state = found.states.get(c.id)
             if state is None or (state == "open" and c.id not in shown):
                 continue
-            if letters.get(c.id) != memory.letters.get(c.id):
+            now_there = letters.get(c.id)
+            overtaken = moved and state == "open" and now_there and now_there.state != "open"
+            if now_there != memory.letters.get(c.id) or overtaken or c.id in found.unproven:
                 moved = True
                 continue
-            due = memory.letters[c.id].due if state == "later" else ""
+            due = now_there.due if now_there and state == "later" else ""
             dues += [due] if due else []
             base.execute(
-                "INSERT OR REPLACE INTO letter (id, seal, state, due, thread, at) VALUES (?, ?, ?, ?, ?, ?)",
-                (c.id, seal(c), state, due, thread.id, c.at),
+                "INSERT OR REPLACE INTO letter (id, seal, state, due, since, thread, at, read) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (c.id, seal(c), state, due, now_there.since if now_there else "", thread.id, c.at, memory.now),
             )
-        by_hand = max(found.by_hand, there.by_hand if there else "")
+        ours = max(found.ours, there.ours if there else "")
         base.execute(
-            "INSERT OR REPLACE INTO thread (id, replies, state, due, by_hand, read) VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT OR REPLACE INTO thread (id, replies, state, due, ours, read) VALUES (?, ?, ?, ?, ?, ?)",
             (
                 thread.id,
                 thread.many_replies,
                 "open" if moved else found.state,
                 min(dues, default=""),
-                by_hand,
+                ours,
                 memory.now,
             ),
         )
@@ -334,7 +349,8 @@ class Letters:
                 if row is None:
                     continue
                 found.append(own)
-                base.execute("UPDATE letter SET state = ?, due = ? WHERE id = ?", (state, until, own))
+                since = as_written(self.now()) if due else ""
+                base.execute("UPDATE letter SET state = ?, due = ?, since = ? WHERE id = ?", (state, until, since, own))
                 if due:  # after a long pause, this one still has to come back
                     base.execute("UPDATE looked SET all_shown_before = min(all_shown_before, ?)", row)
                 self._look_again(base, own)
@@ -343,49 +359,26 @@ class Letters:
     def needs_no_answer(self, comment: Comment) -> None:
         """One the user has just seen in the window, whether it was shown before or not."""
         with self._open() as base:
-            self._settle(base, comment, "done")
-
-    def sending(self, comment: Comment, words: str) -> None:
-        """Before an answer to it goes out. Whatever becomes of that, and whoever looks meanwhile: it is not taken for
-        one that was written by hand, by somebody who has read the whole thread."""
-        with self._open() as base:
-            self._look_again(base, comment.id)
             base.execute(
-                "INSERT OR REPLACE INTO sent (letter, words, seal, at, comment, thread) VALUES (?, ?, ?, ?, '', ?)",
-                (comment.id, _hash(bare(words)), seal(comment), as_written(self.now()), thread_of(comment.id)),
+                "INSERT OR REPLACE INTO letter (id, seal, state, due, since, thread, at, read) "
+                "VALUES (?, ?, 'done', '', '', ?, ?, ?)",
+                (comment.id, seal(comment), thread_of(comment.id), comment.at, as_written(self.now())),
             )
-
-    def not_sent(self, comment: Comment, words: str) -> None:
-        with self._open() as base:
-            base.execute("DELETE FROM sent WHERE letter = ? AND words = ?", (comment.id, _hash(bare(words))))
-
-    def was_sent(self, comment: Comment, words: str, own: str) -> None:
-        """`own`: the id of the answer."""
-        with self._open() as base:
-            which = (own, comment.id, _hash(bare(words)))
-            base.execute("UPDATE sent SET comment = ? WHERE letter = ? AND words = ?", which)
-            self._settle(base, comment, "answered")
-
-    def _settle(self, base: sqlite3.Connection, comment: Comment, state: State) -> None:
-        base.execute(
-            "INSERT OR REPLACE INTO letter (id, seal, state, due, thread, at) VALUES (?, ?, ?, '', ?, ?)",
-            (comment.id, seal(comment), state, thread_of(comment.id), comment.at),
-        )
-        self._look_again(base, comment.id)
+            self._look_again(base, comment.id)
 
     def _look_again(self, base: sqlite3.Connection, comment: str) -> None:
         """At the whole thread, whatever the number of its answers: there may be one that nobody has seen."""
         base.execute(
-            "INSERT INTO thread (id, replies, state, due, by_hand, read) VALUES (?, -1, 'open', '', '', ?) "
+            "INSERT INTO thread (id, replies, state, due, ours, read) VALUES (?, -1, 'open', '', '', ?) "
             "ON CONFLICT (id) DO UPDATE SET state = 'open'",
             (thread_of(comment), as_written(self.now())),
         )
 
 
 def _threads_in(base: sqlite3.Connection) -> dict[str, _Thread]:
-    rows = base.execute("SELECT id, replies, state, due, by_hand, read FROM thread")
+    rows = base.execute("SELECT id, replies, state, due, ours, read FROM thread")
     return {own: _Thread(*rest) for own, *rest in rows}
 
 
 def _letters_in(base: sqlite3.Connection) -> dict[str, _Letter]:
-    return {own: _Letter(*rest) for own, *rest in base.execute("SELECT id, seal, state, due FROM letter")}
+    return {own: _Letter(*rest) for own, *rest in base.execute("SELECT id, seal, state, due, since FROM letter")}

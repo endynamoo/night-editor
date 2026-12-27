@@ -193,7 +193,7 @@ def _plain[**P, R](tool: Callable[P, R]) -> Callable[P, R]:
 
 def build(editor: Editor, today: Callable[[], date] = date.today) -> MCPServer:
     server = MCPServer("night-editor", version=__version__, instructions=INSTRUCTIONS)
-    youtube, inbox = editor.youtube, Inbox(editor.youtube, editor.letters)
+    youtube, inbox = editor.youtube, Inbox(editor.youtube, editor.letters, editor.answers_sent)
 
     @server.tool(title="Your channel", annotations=_READ)
     @_plain

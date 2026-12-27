@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Final
 
 from night_editor.comment import Comment
-from night_editor.letters import Letters, LettersError, Memory, Sorted, State, as_written
+from night_editor.letters import Letters, LettersError, Memory, Sent, Sorted, State, as_written
 from night_editor.youtube import YouTube
 
 FETCHED_MOST: Final = 100  # threads whose answers are fetched one by one in a single look
@@ -31,15 +32,19 @@ class Look:
 
 
 class Inbox:
-    def __init__(self, youtube: YouTube, letters: Letters) -> None:
+    def __init__(self, youtube: YouTube, letters: Letters, sent: Callable[[], list[Sent]]) -> None:
+        """`sent`: what the log knows of the answers that went out through here."""
         self._youtube = youtube
         self._letters = letters
+        self._sent = sent
 
     def _recall(self) -> tuple[Memory, str]:
         try:
-            return self._letters.recall(), ""
+            memory, trouble = self._letters.recall(), ""
         except LettersError as error:
-            return Memory(as_written(self._letters.now())), str(error)
+            memory, trouble = Memory(as_written(self._letters.now())), str(error)
+        memory.sent = self._sent()
+        return memory, trouble
 
     def waiting(self, video_id: str | None) -> Look:
         """All threads, so that a question somebody adds to an old one is not missed."""
@@ -56,15 +61,20 @@ class Inbox:
                 known = memory.threads.get(thread.id)
                 wanted.append((urgency, known.read if known else "", thread))
         wanted.sort(key=lambda w: w[:2])  # of the same urgency, the one that has waited longest
-        whole += [self._youtube.with_all_answers(thread) for _, _, thread in wanted[:FETCHED_MOST]]
         unread: list[Comment] = []
-        for urgency, _, thread in wanted[FETCHED_MOST:]:
-            (quiet if urgency == _TIME_TO else unread).append(thread)
+        for i, (urgency, _, thread) in enumerate(wanted):
+            if i < FETCHED_MOST or (urgency == _TIME_TO and memory.is_overdue(thread)):
+                whole.append(self._youtube.with_all_answers(thread))
+            else:
+                (quiet if urgency == _TIME_TO else unread).append(thread)
 
-        # Another session may have sent an answer in the meantime, and it is among what was just read. It was noted
-        # before it went out, so it is known now.
+        # Another session may have sent an answer in the meantime, and it is among what was just read. It stands in the
+        # log since before it went out, so it is known now.
         memory, trouble = self._recall()
         found = [memory.sort(thread, me) for thread in whole]
+        whole_until: str | None = "" if cut_off else min([began, *(t.at for t in unread)])
+        if video_id or (unread and memory.lost_before):  # after a long pause, the mark stays until all is read
+            whole_until = None
         states = [memory.threads[t.id].state for t in quiet if t.id in memory.threads]
         states += [s.state for s in found if s.states and not s.open]
         return Look(
@@ -74,7 +84,7 @@ class Inbox:
             quiet=Counter(states),
             unread=len(unread),
             cut_off=cut_off,
-            whole=None if video_id else "" if cut_off else min([began, *(t.at for t in unread)]),
+            whole=whole_until,
         )
 
     def newest(self, video_id: str | None, many: int) -> Look:

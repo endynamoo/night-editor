@@ -57,6 +57,15 @@ async def answer(client: Client, office: Office, said: Answer, to: str, text: st
     return str(result.content[0].text)  # type: ignore[union-attr]
 
 
+def an_inbox(office: Office) -> Inbox:
+    return Inbox(office.editor.youtube, office.editor.letters, office.editor.answers_sent)
+
+
+def another_inbox(office: Office) -> Inbox:
+    """That of another session."""
+    return Inbox(office.editor.youtube, Letters(office.editor.letters.path), office.editor.answers_sent)
+
+
 async def put_all_away(client: Client, days: int = 0) -> None:
     """Whatever is shown as waiting."""
     for thread in (await look(client))["comments"]:
@@ -219,6 +228,8 @@ async def test_without_a_memory_everything_works(client: Client, office: Office,
     assert len(got["comments"]) == 20 and got["left_out"] == 281
     healed = what in {"no database", "damaged"}
     assert ("memory" in got) is not healed
+    last = next(reversed(office.site.comments))
+    assert "needs no answer" in await answer(client, office, Answer.DONE, last)
     await answer(client, office, Answer.YES, office.site.first)
     assert len(office.site.writes) == 1
     if not healed:
@@ -297,7 +308,7 @@ async def test_a_long_thread_comes_back_when_it_is_rewritten(client: Client, off
     many_answers(office, office.site.first)
     office.site.somebody_writes("Thank you all!", thread=office.site.first, author=MINE)
     assert await ids(client) == [] == await ids(client)
-    office.site.comments[office.site.first]["textDisplay"] = "Which headset do you use?"
+    office.site.somebody_rewrites(office.site.first, "Which headset do you use?")
     (one,) = (await look(client))["comments"]
     assert one["waiting"] == "new"
     assert one["replies"][-1]["text"] == "Thank you all!", "the AI sees that there was an answer"
@@ -337,7 +348,7 @@ async def test_later_comes_back_in_a_long_thread(client: Client, office: Office)
 async def test_a_rewritten_comment_is_a_new_one(client: Client, office: Office) -> None:
     await look(client)
     await put_away(client, office.site.first)
-    office.site.comments[office.site.first]["textDisplay"] = "Which headset do you use?"
+    office.site.somebody_rewrites(office.site.first, "Which headset do you use?")
     (one,) = (await look(client))["comments"]
     assert one["waiting"] == "new"
 
@@ -575,7 +586,7 @@ async def test_an_answer_youtube_refused_leaves_no_trace(client: Client, office:
 
 async def test_who_looks_while_an_answer_goes_out_sees_the_question(client: Client, office: Office) -> None:
     """Another session reads the channel after the answer was written, and before anybody could note that it was."""
-    other = Inbox(office.editor.youtube, Letters(office.editor.letters.path))
+    other = another_inbox(office)
     await look(client)
     ask_while_open(office)
     seen: list[list[str]] = []
@@ -593,7 +604,7 @@ async def test_who_looks_while_an_answer_goes_out_sees_the_question(client: Clie
 
 async def test_what_is_put_away_while_another_session_looks_stays_away(client: Client, office: Office) -> None:
     await look(client)
-    other = Inbox(office.editor.youtube, Letters(office.editor.letters.path))
+    other = another_inbox(office)
     slow = other.waiting(None)
     await put_away(client, office.site.first)
     assert other.was_shown(slow, {office.site.first}) == ""
@@ -603,7 +614,7 @@ async def test_what_is_put_away_while_another_session_looks_stays_away(client: C
 async def test_later_holds_against_another_session(client: Client, office: Office) -> None:
     many_answers(office, office.site.first)
     await put_all_away(client)
-    other = Inbox(office.editor.youtube, Letters(office.editor.letters.path))
+    other = another_inbox(office)
     slow = other.waiting(None)
     await put_away(client, office.site.first, days=3)
     assert other.was_shown(slow, set()) == ""
@@ -654,15 +665,15 @@ async def test_the_same_words_again_by_hand(client: Client, office: Office) -> N
 
 
 def test_a_slow_session_does_not_forget_what_a_faster_one_has_seen(office: Office) -> None:
-    letters, youtube = office.editor.letters, office.editor.youtube
-    slow = Inbox(youtube, Letters(letters.path))
+    letters = office.editor.letters
+    slow = another_inbox(office)
     before = slow.waiting(None)
     by_hand = office.site.somebody_writes("Thank you!", thread=office.site.first, author=MINE)
-    fast = Inbox(youtube, letters)
+    fast = an_inbox(office)
     assert fast.was_shown(fast.waiting(None), set()) == ""
     assert slow.was_shown(before, {office.site.first}) == ""
     memory = letters.recall()
-    assert memory.threads[office.site.first].by_hand == office.site.comments[by_hand]["publishedAt"]
+    assert memory.threads[office.site.first].ours == office.site.comments[by_hand]["publishedAt"]
     assert memory.letters[office.site.first].state == "answered"
 
 
@@ -678,7 +689,7 @@ async def test_a_long_thread_is_read_again_now_and_then(client: Client, office: 
     await put_all_away(client)
     assert await ids(client) == []
     last = [i for i in office.site.comments if i.startswith(f"{office.site.first}.")][-1]
-    office.site.comments[last]["textDisplay"] = "Which headset do you use?"
+    office.site.somebody_rewrites(last, "Which headset do you use?")
     office.site.sent.clear()
     moved_on(office, 3)
     assert await ids(client) == []
@@ -689,7 +700,7 @@ async def test_a_long_thread_is_read_again_now_and_then(client: Client, office: 
 
 async def test_after_needs_no_answer_another_wording_is_another_question(client: Client, office: Office) -> None:
     await answer(client, office, Answer.DONE, office.site.first)
-    office.site.comments[office.site.first]["textDisplay"] = "Which headset do you use?"
+    office.site.somebody_rewrites(office.site.first, "Which headset do you use?")
     assert len(await ids(client)) == 1
     await answer(client, office, Answer.YES, office.site.first, "A Quest 3")
     assert len(office.site.writes) == 1
@@ -697,9 +708,7 @@ async def test_after_needs_no_answer_another_wording_is_another_question(client:
 
 async def test_a_question_written_into_an_answered_comment(client: Client, office: Office) -> None:
     office.site.somebody_writes("Thank you!", thread=office.site.first, author=MINE)
-    office.site.comments[office.site.first].update(
-        textDisplay="Which headset do you use?", updatedAt="2026-12-24T09:00:00Z"
-    )
+    office.site.somebody_rewrites(office.site.first, "Which headset do you use?")
     assert waiting(await look(client)) == ["Which headset do you use?"]
 
 
@@ -757,9 +766,7 @@ async def test_what_was_not_even_looked_at_is_not_old_after_a_pause(
         assert first.get("not_looked_at_yet") or first.get("too_old_to_be_looked_at")
         assert office.site.first not in [c["id"] for c in first["comments"]]
     moved_on(office, KEPT.days + 1)
-    assert office.site.first in {
-        s.thread.id for s in Inbox(office.editor.youtube, office.editor.letters).waiting(None).open
-    }
+    assert office.site.first in {s.thread.id for s in an_inbox(office).waiting(None).open}
 
 
 async def test_hidden_characters_take_no_more_room_than_others(client: Client, office: Office) -> None:
@@ -806,3 +813,170 @@ def test_the_file_of_another_program_is_left_alone(tmp_path: Path) -> None:
     with pytest.raises(LettersError, match="another program"):
         Letters(path).recall()
     assert path.read_bytes() == before
+
+
+# --- Found in the second round ---------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("how", ["a long pause", "another wording", "the memory is locked", "the memory is lost"])
+async def test_our_own_answer_is_never_taken_for_one_by_hand(
+    client: Client, office: Office, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    letters = office.editor.letters
+    letters.now = lambda: datetime(2026, 12, 22, tzinfo=UTC)
+    await look(client)
+    ask_while_open(office)
+    office.desk.answer = Answer.YES
+    wish = {"video_id": FILM, "text": "Thank you!", "answers": office.site.first, "reason": "They liked it"}
+    if how == "another wording":
+        office.site.garble = lambda c: c.update(textDisplay="Tank you!")
+    with monkeypatch.context() as patch:
+        if how == "the memory is locked":
+            patch.setattr(Letters, "_connected", lambda _: (_ for _ in ()).throw(sqlite3.OperationalError("locked")))
+        result = await client.call_tool("comment_write", wish)
+    assert result.is_error is (how == "another wording") and len(office.site.writes) == 1
+    if how == "a long pause":
+        letters.now = lambda: datetime(2027, 1, 25, tzinfo=UTC)
+    elif how == "the memory is lost":
+        letters.forget()
+    assert waiting(await look(client)) == ["Is it free?"]
+    assert waiting(await look(client)) == ["Is it free?"]
+
+
+async def test_with_a_broken_log_comments_can_still_be_read(client: Client, office: Office) -> None:
+    await answer(client, office, Answer.YES, office.site.first)
+    office.ledger.path.write_text("{}\n", encoding="utf-8")
+    assert await ids(client) == []
+
+
+@pytest.mark.parametrize("days", [10, 21])
+async def test_many_finished_long_threads_stay_finished(
+    client: Client, office: Office, monkeypatch: pytest.MonkeyPatch, days: int
+) -> None:
+    monkeypatch.setattr("night_editor.inbox.FETCHED_MOST", 3)
+    for i in range(4, 8):
+        many_answers(office, office.site.somebody_writes(f"Thread {i}"))
+    for _ in range(4):
+        await put_all_away(client)
+    for i in range(4):
+        many_answers(office, office.site.somebody_writes(f"Thread {i}"))
+    for i in range(12):
+        moved_on(office, i / 100)
+        left = [c["id"] for c in (await look(client))["comments"]]
+    assert len(left) == 3, "these stay open and want to be read each time"
+    office.site.sent.clear()
+    seen: set[str] = set()
+    for i in range(1, 8):
+        moved_on(office, i * days)
+        seen |= set(waiting(await look(client)))
+    assert not {f"Thread {i}" for i in range(4, 8)} & seen
+
+
+async def test_after_a_long_pause_the_mark_stays_until_all_is_read(
+    client: Client, office: Office, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for i in range(8):
+        many_answers(office, office.site.somebody_writes(f"Thread {i}"))
+    for _ in range(12):
+        await put_all_away(client)
+    assert await ids(client) == []
+    monkeypatch.setattr("night_editor.inbox.FETCHED_MOST", 3)
+    moved_on(office, KEPT.days + 1)
+    for _ in range(4):
+        assert await ids(client) == []
+
+
+async def test_an_answer_that_never_arrived_closes_nothing(client: Client, office: Office) -> None:
+    question = office.site.somebody_writes("Which headset?", thread=office.site.first)
+    await look(client)
+    office.site.lists_are_late = office.site.lose_the_answer = True
+    office.desk.answer = Answer.YES
+    wish = {"video_id": FILM, "text": "A Quest 3", "answers": question, "reason": "They asked"}
+    assert (await client.call_tool("comment_write", wish)).is_error
+    office.site.lists_are_late = office.site.lose_the_answer = False
+    office.site.comments.popitem()  # it was lost for good
+    office.site._not_listed.clear()
+    await answer(client, office, Answer.YES, office.site.first)
+    assert await ids(client) == [], "perhaps it only shows late"
+    moved_on(office, 2)
+    assert waiting(await look(client)) == ["Which headset?"]
+
+
+async def test_a_deleted_comment_does_not_stay_in_the_file(client: Client, office: Office) -> None:
+    gone = office.site.somebody_writes("Nice", thread=office.site.first)
+    await put_all_away(client)
+    del office.site.comments[gone]
+    for week in range(1, 6):
+        moved_on(office, week * 7)
+        assert await ids(client) == []
+    raw = office.editor.letters.path.read_bytes()
+    assert gone.encode() not in raw and office.site.first.encode() in raw
+
+
+async def test_later_after_an_answer(client: Client, office: Office) -> None:
+    await answer(client, office, Answer.YES, office.site.first)
+    office.site.comments[next(reversed(office.site.comments))]["publishedAt"] = "2026-12-23T11:00:00Z"
+    assert await ids(client) == []
+    assert await put_away(client, office.site.first, days=3) == {"put_away": 1}
+    assert await ids(client) == []
+    moved_on(office, 4)
+    assert await ids(client) == [office.site.first]
+    assert await ids(client) == [office.site.first], "and not only once"
+    office.site.somebody_writes("There is news!", thread=office.site.first, author=MINE)
+    office.site.comments[next(reversed(office.site.comments))]["publishedAt"] = "2099-01-01T00:00:00Z"
+    assert await ids(client) == []
+
+
+async def test_a_slow_look_does_not_open_an_answered_comment(client: Client, office: Office) -> None:
+    office.site.somebody_writes("Wrong", thread=office.site.first, author=MINE)
+    assert await ids(client) == []
+    office.site.comments.popitem()
+    other = another_inbox(office)
+    slow = other.waiting(None)
+    right = office.site.somebody_writes("Right", thread=office.site.first, author=MINE)
+    office.site.comments[right]["publishedAt"] = "2026-12-23T09:30:00Z"
+    assert await ids(client) == []
+    assert other.was_shown(slow, {office.site.first}) == ""
+    assert await ids(client) == [] == await ids(client)
+
+
+async def test_a_comment_youtube_had_held_back(client: Client, office: Office) -> None:
+    """It is older than the user's answer, and was not there when they wrote it."""
+    by_hand = office.site.somebody_writes("Thank you!", thread=office.site.first, author=MINE)
+    office.site.comments[by_hand]["publishedAt"] = "2026-12-23T12:00:00Z"
+    assert await ids(client) == []
+    office.site.somebody_writes("Is it free?", thread=office.site.first)
+    assert waiting(await look(client)) == ["Is it free?"]
+    assert waiting(await look(client)) == ["Is it free?"]
+
+
+async def test_what_was_perhaps_answered_and_is_rewritten(client: Client, office: Office) -> None:
+    await look(client)
+    office.site.lists_are_late = office.site.lose_the_answer = True
+    office.desk.answer = Answer.YES
+    wish = {"video_id": FILM, "text": "Thank you!", "answers": office.site.first, "reason": "They liked it"}
+    assert (await client.call_tool("comment_write", wish)).is_error
+    assert await ids(client) == []
+    office.site.somebody_rewrites(office.site.first, "Which headset do you use?")
+    office.site.comments[office.site.first]["updatedAt"] = "2099-01-01T00:00:00Z"
+    assert waiting(await look(client)) == ["Which headset do you use?"]
+    office.site.comments.clear()
+    moved_on(office, KEPT.days + 1)
+    assert await ids(client) == []
+    assert office.site.first.encode() not in office.editor.letters.path.read_bytes()
+
+
+async def test_a_look_at_one_video_says_nothing_about_the_others(client: Client, office: Office) -> None:
+    other = office.site.somebody_writes("Hello", video=SECRET)
+    assert await ids(client, video_id=FILM) == [office.site.first]
+    moved_on(office, KEPT.days + 1)
+    assert other in await ids(client)
+
+
+async def test_the_comment_that_was_answered_is_deleted(client: Client, office: Office) -> None:
+    """The answer stands there alone, and is still not one by hand."""
+    gone = office.site.somebody_writes("Nice", thread=office.site.first)
+    office.site.somebody_writes("Is it free?", thread=office.site.first)
+    await answer(client, office, Answer.YES, gone)
+    del office.site.comments[gone]
+    assert "Is it free?" in waiting(await look(client))

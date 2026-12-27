@@ -24,8 +24,8 @@ from night_editor.desk import Answer, Desk
 from night_editor.errors import NightEditorError
 from night_editor.files import FileError
 from night_editor.film import Film, look_at
-from night_editor.ledger import Ledger
-from night_editor.letters import Letters, LettersError, seal
+from night_editor.ledger import Ledger, LedgerBroken
+from night_editor.letters import Letters, LettersError, Sent, as_written, seal
 from night_editor.picture import PictureError, Shot, drawn_anew, read, unfolded
 from night_editor.proof import Change, Moving, NewVideo, Picture, Proof
 from night_editor.text import hidden_characters
@@ -601,16 +601,7 @@ class Editor:
         made: dict[str, str] = {}
 
         def write() -> str:
-            if said:
-                self._note(lambda: self.letters.sending(said, text))
-            try:
-                made["comment"] = self.youtube.write_comment(video, text, thread)
-            except NoAnswer:
-                raise
-            except YouTubeError:
-                if said:
-                    self._note(lambda: self.letters.not_sent(said, text))
-                raise
+            made["comment"] = self.youtube.write_comment(video, text, thread)
             return video.id
 
         def is_done(_: Video) -> bool:
@@ -642,20 +633,12 @@ class Editor:
             answers=seal(said) if said else "",
         )
         try:
-            done = self._carry_out(plan, check)
+            return self._carry_out(plan, check)
         except NeedsNoAnswer:
             if said:
-                self._note(lambda: self.letters.needs_no_answer(said))
+                with suppress(LettersError):  # without a memory it only comes up again
+                    self.letters.needs_no_answer(said)
             raise
-        if said:
-            self._note(lambda: self.letters.was_sent(said, text, done.comment))
-        return done
-
-    @staticmethod
-    def _note(what: Callable[[], None]) -> None:
-        """What became of the comment in the window. Without a memory it only comes up again."""
-        with suppress(LettersError):
-            what()
 
     def put_away(self, comments: list[str], days: int, reason: str) -> list[str]:
         """Comments that need no answer, or with `days` none before then. Nothing changes on YouTube, so nobody is
@@ -789,6 +772,22 @@ class Editor:
             old_picture=old,
         )
         return self._carry_out(plan, check)
+
+    def answers_sent(self) -> list[Sent]:
+        """Those that went out through here, and those that perhaps did. Each is in the log and the archive since before
+        it was sent. Without a log nobody knows, and they are taken for ones written by hand."""
+        sent = []
+        try:
+            ids = {e.fields["change"]: str(e.fields.get("comment", "")) for e in self.ledger if e.event == "written"}
+            for e in self.ledger.made():
+                if e.fields["tool"] != "comment_write" or not (cutting := self.archive.get(str(e.fields["change"]))):
+                    continue
+                if letter := str(cutting.after.get("answers", "")):
+                    at = as_written(datetime.fromisoformat(e.at))
+                    sent.append(Sent(letter, str(cutting.after.get("comment", "")), at, ids.get(cutting.id, "")))
+        except (LedgerBroken, OSError, ValueError, TypeError, KeyError):
+            return []
+        return sent
 
     def _is_still(self, video: Video, same: Callable[[Video], bool]) -> bool:
         now = self.youtube.video(video.id)

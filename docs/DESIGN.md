@@ -96,8 +96,8 @@ five threads came up every morning, and the AI offered answers to all of them. Y
 `letters.py` keeps one row for each comment and one for each thread. A comment is *open* until something settles it:
 
 - **You answer by hand.** Whoever writes in a thread has read what stood there, so a new word of yours settles all before it.
-- **You say Yes to an answer here.** That settles the one comment that stood in the window, and no other: somebody may have written while it was open. So the
-  answer is noted before it goes out, and is not taken for one by hand, whoever looks in that moment and however late YouTube lists it.
+- **You say Yes to an answer here.** That settles the one comment that stood in the window, and no other: somebody may have written while it was open. The
+  log knows which answers went out through here, each since before it was sent, so none of them is taken for one by hand.
 - **You press "Needs no answer"**, or the AI puts it away with `comment_done`. That one needs no window: it changes nothing on YouTube, it is in the log, and
   whatever is written in that thread afterwards is new.
 
@@ -112,7 +112,7 @@ comment is shown once too often.
 
 **Hardly anything is in it.** Ids, times, hashes, and what became of each. YouTube's policies let a program keep what it got from there for 30 days, then it
 has to be looked up again or go. `recall` deletes what was not, and so that it cannot be read out of the file any more. After a pause longer than that,
-what had been shown before is not brought up as new. The log does not name comments, only how many were put away.
+what had been shown before is not brought up as new. The log says how many comments were put away, and not which.
 
 Two sessions share the file. What the other one has written since the memory was read stays as it is, and the thread is looked at again.
 
