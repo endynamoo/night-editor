@@ -307,6 +307,10 @@ class FakeYouTube:
         }
         return own
 
+    def somebody_rewrites(self, own: str, text: str) -> None:
+        """Later than whatever was there before."""
+        self.comments[own].update(textDisplay=text, updatedAt=f"2026-12-23T10:00:{len(self.comments):02d}Z")
+
     def _about_comments(
         self, method: str, what: str, params: Mapping[str, str], body: Mapping[str, Any] | bytes | None
     ) -> Reply:
@@ -371,7 +375,9 @@ class FakeYouTube:
             if answers and "replies" in params["part"]:
                 item["replies"] = {"comments": answers[:5]}  # never more than five
             found.append(item)
-        return Reply(200, {"items": found[: int(params.get("maxResults", 20))]})
+        start, many = int(params.get("pageToken", 0)), int(params.get("maxResults", 20))
+        more = {"nextPageToken": str(start + many)} if len(found) > start + many else {}
+        return Reply(200, {"items": found[start : start + many], **more})
 
 
 @dataclass

@@ -43,6 +43,7 @@ def window(tmp_path: Path, code: str) -> list[str]:
     [
         ("yes", Answer.YES),
         ("no", Answer.NO),
+        ("done", Answer.DONE),
         ("nobody", Answer.NOBODY),
         ("asleep", Answer.ASLEEP),
         ("maybe", Answer.BROKEN),

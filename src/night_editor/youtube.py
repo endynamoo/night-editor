@@ -63,6 +63,20 @@ SHORT_MOST: Final = 180  # seconds
 PAGES_MOST: Final = 10  # of one list, a hundred on each
 
 
+_THREADS: Final = {"textFormat": "plainText"}
+
+
+def _thread(item: Mapping[str, Any]) -> Comment:
+    """The first comment, with as many answers as YouTube has sent along."""
+    thread = item["snippet"]
+    return replace(
+        Comment.from_item(thread["topLevelComment"]),
+        video_id=str(thread.get("videoId", "")),
+        many_replies=int(thread.get("totalReplyCount", 0)),
+        replies=tuple(Comment.from_item(c) for c in item.get("replies", {}).get("comments", ())),
+    )
+
+
 class YouTubeError(NightEditorError):
     """YouTube said no, or could not be reached. The text is fit for the model: no address, no token."""
 
@@ -377,8 +391,26 @@ class YouTube:
 
     def comments(self, video_id: str | None, many: int, *, replies: bool = True) -> list[Comment]:
         """The newest threads under one of the user's videos, or under all of them, with every answer in them."""
-        where = {"videoId": self.video(video_id).id} if video_id else {"allThreadsRelatedToChannelId": self.own.id}
-        return self._threads({**where, "maxResults": str(many), "order": "time"}, replies=replies)
+        return self._threads({**self._under(video_id), "maxResults": str(many), "order": "time"}, replies=replies)
+
+    def _under(self, video_id: str | None) -> dict[str, str]:
+        return {"videoId": self.video(video_id).id} if video_id else {"allThreadsRelatedToChannelId": self.own.id}
+
+    def all_threads(self, video_id: str | None) -> tuple[list[Comment], bool]:
+        """The newest thousand, and whether there are more. YouTube sends at most five answers along with each:
+        `many_replies` says how many there are, and `with_all_answers` fetches them."""
+        found: dict[str, Comment] = {}  # one that is written meanwhile moves the others to the next page
+        asked = {**_THREADS, "part": "snippet,replies", "maxResults": "100", "order": "time", **self._under(video_id)}
+        for _ in range(PAGES_MOST):
+            page = self._call("GET", DATA + "commentThreads", asked)
+            found |= {t.id: t for t in map(_thread, page.get("items", []))}
+            if not (more := page.get("nextPageToken")):
+                return list(found.values()), False
+            asked["pageToken"] = str(more)
+        return list(found.values()), True
+
+    def with_all_answers(self, thread: Comment) -> Comment:
+        return replace(thread, replies=tuple(self._comments({"parentId": thread.id, "maxResults": "100"})))
 
     def thread(self, comment_id: str) -> Comment:
         """The first comment of the thread this one is in, with all answers."""
@@ -394,18 +426,9 @@ class YouTube:
 
     def _threads(self, which: Mapping[str, str], *, replies: bool) -> list[Comment]:
         parts = "snippet,replies" if replies else "snippet"
-        page = self._call("GET", DATA + "commentThreads", {"part": parts, "textFormat": "plainText", **which})
-        found = []
-        for item in page.get("items", []):
-            thread = item["snippet"]
-            first = Comment.from_item(thread["topLevelComment"])
-            many = int(thread.get("totalReplyCount", 0))
-            some = tuple(Comment.from_item(c) for c in item.get("replies", {}).get("comments", ()))
-            if replies and many > len(some):  # at most five come along
-                some = tuple(self._comments({"parentId": first.id, "maxResults": "100"}))
-            video = str(thread.get("videoId", ""))
-            found.append(replace(first, video_id=video, many_replies=many, replies=some))
-        return found
+        page = self._call("GET", DATA + "commentThreads", {**_THREADS, "part": parts, **which})
+        found = map(_thread, page.get("items", []))
+        return [self.with_all_answers(t) if replies and t.many_replies > len(t.replies) else t for t in found]
 
     def _comments(self, which: Mapping[str, str]) -> list[Comment]:
         found, asked = [], {"part": "snippet", "textFormat": "plainText", **which}

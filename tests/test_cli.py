@@ -16,7 +16,7 @@ from night_editor.settings import Places
 
 @pytest.fixture
 def places(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Places:
-    mine = Places(tmp_path / "config.toml", tmp_path / "ledger.jsonl", tmp_path / "archive")
+    mine = Places(tmp_path / "config.toml", tmp_path / "ledger.jsonl", tmp_path / "archive", tmp_path / "letters.db")
     monkeypatch.setattr(Places, "of_this_user", classmethod(lambda cls: mine))
     return mine
 
@@ -66,9 +66,9 @@ async def test_the_server_as_a_program_of_its_own(tmp_path: Path) -> None:
         "from pathlib import Path\n"
         "from tests.fakes import FakeDesk, FakeYouTube\n"
         "from night_editor.archive import Archive\nfrom night_editor.editor import Editor\n"
-        "from night_editor.ledger import Ledger\nfrom night_editor.server import build\nfrom night_editor.youtube import YouTube\n"
+        "from night_editor.ledger import Ledger\nfrom night_editor.letters import Letters\nfrom night_editor.server import build\nfrom night_editor.youtube import YouTube\n"
         f"home = Path({str(tmp_path)!r})\nsite = FakeYouTube()\n"
-        "build(Editor(YouTube(site, site), FakeDesk(), Ledger(home / 'l'), Archive(home / 'a'), 9)).run()\n"
+        "build(Editor(YouTube(site, site), FakeDesk(), Ledger(home / 'l'), Archive(home / 'a'), Letters(home / 'c'), 9)).run()\n"
     )
     server = StdioServerParameters(command=sys.executable, args=["-c", code], cwd=Path(__file__).parent.parent)
     async with Client(stdio_client(server)) as client:

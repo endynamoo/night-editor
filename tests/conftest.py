@@ -8,6 +8,7 @@ import pytest
 from night_editor.archive import Archive
 from night_editor.editor import Editor
 from night_editor.ledger import Ledger
+from night_editor.letters import Letters
 from night_editor.youtube import YouTube
 from tests.fakes import FakeDesk, FakeYouTube
 
@@ -32,7 +33,13 @@ def office(tmp_path: Path) -> Office:
     waited: list[float] = []
     site, desk, ledger = FakeYouTube(), FakeDesk(), Ledger(tmp_path / "ledger.jsonl")
     editor = Editor(
-        YouTube(site, site, site.look), desk, ledger, Archive(tmp_path / "archive"), most_a_day=3, pause=waited.append
+        YouTube(site, site, site.look),
+        desk,
+        ledger,
+        Archive(tmp_path / "archive"),
+        Letters(tmp_path / "letters.db"),
+        3,
+        waited.append,
     )
     return Office(site, desk, ledger, editor, waited)
 

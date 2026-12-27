@@ -229,7 +229,9 @@ def test_two_sign_ins_for_two_channels_change_nothing(office: Office) -> None:
     private = FakeYouTube()
     private.me = "UC-private"
     youtube = YouTube(office.site, private, office.site.look)
-    office.editor = Editor(youtube, office.desk, office.ledger, office.editor.archive, most_a_day=3)
+    office.editor = Editor(
+        youtube, office.desk, office.ledger, office.editor.archive, office.editor.letters, most_a_day=3
+    )
     office.desk.answer = Answer.YES
     with pytest.raises(Refused, match="reads A small channel and would change A private person"):
         write(office, "Thank you!", office.site.first)

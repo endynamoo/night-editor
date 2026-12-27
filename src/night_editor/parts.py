@@ -83,7 +83,9 @@ class Button(tk.Frame):
         self._back, self._front = (look.ink, look.paper) if strong else (look.sheet, look.ink)
         self._edge = look.ink if strong else look.soft
         super().__init__(parent, bg=self._edge, takefocus=1, cursor="hand2")
-        self._word = tk.Label(self, text=word, font=font, bg=self._back, fg=self._front, width=11, pady=9)
+        self._word = tk.Label(
+            self, text=word, font=font, bg=self._back, fg=self._front, width=max(11, len(word)), pady=9
+        )
         self._word.pack(padx=2, pady=2)
         self._word.bind("<ButtonRelease-1>", self._released)
         self.bind("<space>", lambda _: self.press())

@@ -3,6 +3,7 @@
 - "No" is what is chosen, and Return, Escape, closing the window and waiting too long all mean No.
 - For a moment nothing is an answer: a window that jumps up under a click or a keystroke was not read yet.
 - "Yes" sleeps until every change has been on the screen: nobody says yes to what they could not see.
+- Below the answer to a comment there is a third button, for "this one needs no answer". It is a No as well.
 - Nothing here can change a video. It only says what the person did.
 """
 
@@ -79,7 +80,7 @@ class Window:
         self._column = 0  # what the video beside the texts takes of it
         self.screen: Screen | None = None
 
-        self._foot(root)  # first, so that a small screen never cuts it off
+        self._foot(root, proof)  # first, so that a small screen never cuts it off
         self._masthead(root)
         self._question(root, proof)
         self._warnings(root, proof)
@@ -490,7 +491,7 @@ class Window:
 
     # --- The answer --------------------------------------------------------------------------------------------------
 
-    def _foot(self, root: tk.Tk) -> None:
+    def _foot(self, root: tk.Tk, proof: Proof) -> None:
         look, bold = self.look, self.fonts.bold
         self._bar = tk.Canvas(root, height=3, bg=look.rule, highlightthickness=0)
         self._bar.pack(side="bottom", fill="x")
@@ -505,6 +506,10 @@ class Window:
         self._yes.pack(side="right")
         self._no = Button(foot, look, bold, "No", self._refuse, strong=True)
         self._no.pack(side="right", padx=(0, 12))
+        self._done: Button | None = None
+        if proof.answers:
+            self._done = Button(foot, look, self.fonts.small, "Needs no answer", self._put_away, strong=False)
+            self._done.pack(side="right", padx=(0, 12), fill="y")
 
     def _once_awake(self, run: Callable[[], None]) -> Callable[[], None]:
         """For a button that opens something: not by a click that was meant for another window."""
@@ -514,6 +519,10 @@ class Window:
         """A No lasts for the day, so one that was typed into another window a moment ago does not count."""
         if self._slept:
             self._answer("no")
+
+    def _put_away(self) -> None:
+        if self._slept:
+            self._answer("done")
 
     def _wake(self) -> None:
         self._slept = True

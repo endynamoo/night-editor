@@ -88,6 +88,36 @@ decided by the program and not by the AI:
 
 YouTube has no way for a program to pin a comment. You do that yourself, on the page the tool gives back.
 
+## Which comments are dealt with
+
+At first a comment was "waiting" when the last word in its thread was not the channel's. But conversations end with the other one's "thanks", so the same
+five threads came up every morning, and the AI offered answers to all of them. YouTube cannot tell that they are done, so Night Editor has to remember it.
+
+`letters.py` keeps one row for each comment and one for each thread. A comment is *open* until something settles it:
+
+- **You answer by hand.** Whoever writes in a thread has read what stood there, so a new word of yours settles all before it.
+- **You say Yes to an answer here.** That settles the one comment that stood in the window, and no other: somebody may have written while it was open. The
+  log knows which answers went out through here, each since before it was sent, so none of them is taken for one by hand.
+- **You press "Needs no answer"**, or the AI puts it away with `comment_done`. That one needs no window: it changes nothing on YouTube, it is in the log, and
+  whatever is written in that thread afterwards is new.
+
+It is open again if it is rewritten (we notice by a hash), or if you delete your answer. What was never shown cannot be put away.
+
+To find a new question in an old thread, all threads are looked through, a hundred with each request, up to a thousand. YouTube sends at most five answers
+along with each. The others are fetched when their number has changed or something in the thread is open, and otherwise once a week.
+
+**It is a memory and not a safeguard.** Nothing that protects the channel asks it. If the file is lost, broken or from another version, every comment is new
+again, and every answer opens its window as always. That is why a broken file is simply put aside, while a broken log stops all changes. When in doubt, a
+comment is shown once too often.
+
+**Hardly anything is in it.** Ids, times, hashes, and what became of each. YouTube's policies let a program keep what it got from there for 30 days, then it
+has to be looked up again or go. `recall` deletes what was not, and so that it cannot be read out of the file any more. After a pause longer than that,
+what had been shown before is not brought up as new. The log says how many comments were put away, and not which.
+
+Two sessions share the file. What the other one has written since the memory was read stays as it is, and the thread is looked at again.
+
+A like of yours is shown to the AI. Whether you have given a comment a heart, no program can see.
+
 ## Things left out
 
 - **A general gate for any MCP server.** Those exist. They see the call, not what it does to a video.
