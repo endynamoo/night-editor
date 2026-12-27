@@ -371,7 +371,9 @@ class FakeYouTube:
             if answers and "replies" in params["part"]:
                 item["replies"] = {"comments": answers[:5]}  # never more than five
             found.append(item)
-        return Reply(200, {"items": found[: int(params.get("maxResults", 20))]})
+        start, many = int(params.get("pageToken", 0)), int(params.get("maxResults", 20))
+        more = {"nextPageToken": str(start + many)} if len(found) > start + many else {}
+        return Reply(200, {"items": found[start : start + many], **more})
 
 
 @dataclass

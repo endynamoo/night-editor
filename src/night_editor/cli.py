@@ -63,6 +63,7 @@ def _serve() -> int:
     from night_editor.access import Permission, Session, is_signed_in, look  # noqa: PLC0415
     from night_editor.archive import Archive  # noqa: PLC0415
     from night_editor.editor import Editor  # noqa: PLC0415
+    from night_editor.letters import Letters  # noqa: PLC0415
     from night_editor.server import build  # noqa: PLC0415
     from night_editor.youtube import YouTube  # noqa: PLC0415
 
@@ -70,8 +71,9 @@ def _serve() -> int:
     settings = load(places.config)
     write = Session(Permission.WRITE) if is_signed_in(Permission.WRITE) else None
     youtube = YouTube(Session(Permission.READ), write, look)
-    desk = WindowDesk(settings.answer_seconds)
-    build(Editor(youtube, desk, Ledger(places.ledger), Archive(places.archive), settings.changes_a_day)).run()
+    desk, ledger = WindowDesk(settings.answer_seconds), Ledger(places.ledger)
+    archive, letters = Archive(places.archive), Letters(places.letters)
+    build(Editor(youtube, desk, ledger, archive, letters, settings.changes_a_day)).run()
     return 0
 
 
@@ -90,8 +92,11 @@ def _login(client: Path | None, *, write: bool) -> int:
 
 def _logout() -> int:
     from night_editor.access import Permission, sign_out  # noqa: PLC0415
+    from night_editor.letters import Letters  # noqa: PLC0415
 
     gone = [p.value for p in Permission if sign_out(p)]
+    if Letters(Places.of_this_user().letters).forget():
+        gone.append("which comments were dealt with")
     print(f"Forgotten: {', '.join(gone)}" if gone else "There was nothing to forget.")
     print("To take the permission back at Google as well: https://myaccount.google.com/permissions")
     return 0
@@ -110,6 +115,8 @@ def _status() -> int:
     print(f"           (yours to change: {places.config})")
     print(f"  today    {Ledger(places.ledger).made_today()} changed")
     print(f"  log      {places.ledger}")
+    print(f"  comments {places.letters}")
+    print("           (which are dealt with; without this file all are new again)")
     return 0
 
 
@@ -117,7 +124,7 @@ def _log() -> int:
     ledger = Ledger(Places.of_this_user().ledger)
     for entry in ledger:
         f = entry.fields
-        more = " ".join(str(f[k]) for k in ("tool", "video", "answer", "why", "change") if k in f)
+        more = " ".join(str(f[k]) for k in ("tool", "video", "answer", "state", "why", "change") if k in f)
         print(f"{entry.n:>5}  {entry.at}  {entry.event:<16} {more}")
     count, head = ledger.verify()
     print(f"{count} entries, each follows from the one before. The last one: {head[:16]}")

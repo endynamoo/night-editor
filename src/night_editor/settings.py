@@ -28,11 +28,13 @@ class Places:
     config: Path
     ledger: Path
     archive: Path
+    letters: Path
 
     @classmethod
     def of_this_user(cls) -> Places:
         data = user_data_path(APP, appauthor=False)
-        return cls(user_config_path(APP, appauthor=False) / "config.toml", data / "ledger.jsonl", data / "archive")
+        config = user_config_path(APP, appauthor=False) / "config.toml"
+        return cls(config, data / "ledger.jsonl", data / "archive", data / "letters.db")
 
 
 _LIMITS = {"changes_a_day": (0, 200), "answer_seconds": (15, 900)}

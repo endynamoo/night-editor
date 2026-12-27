@@ -529,6 +529,24 @@ def test_nothing_hides_below_empty_lines(opened: Callable[[Proof], Window]) -> N
     assert _lines(w._quoted[0]) <= int(w._quoted[0].cget("height")), "all of it stands there"
 
 
+def test_a_comment_can_be_put_away_with_the_window(opened: Callable[[Proof], Window]) -> None:
+    w = opened(an_answer("\n".join(LINES), "Thank you!"))
+    assert w._done is not None
+    w._done.press()
+    assert w.said == "nobody", "not by a click that was meant for another window"
+    wait(w, SLEEP_MS + 200)
+    assert not w._yes.awake, "no comment has to be read to its end to need no answer"
+    assert w._clock.winfo_rootx() + w._clock.winfo_reqwidth() <= w._done.winfo_rootx(), "the hint is not cut off"
+    assert w._done.winfo_rootx() + w._done.winfo_width() <= w._no.winfo_rootx()
+    assert w._no.winfo_height() == w._done.winfo_height()
+    w._done.press()
+    assert w.said == "done"
+
+
+def test_only_an_answer_can_be_unnecessary(opened: Callable[[Proof], Window]) -> None:
+    assert opened(DEMO)._done is None
+
+
 def test_what_is_hidden_in_a_strangers_comment_is_written_out(opened: Callable[[Proof], Window]) -> None:
     w = opened(an_answer("A viewer:\nNi\u200bce", "Yes!"))
     assert "Ni\u27e8" in w._quoted[0].get("1.0", "end")

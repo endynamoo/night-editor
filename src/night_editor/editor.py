@@ -10,7 +10,7 @@ import re
 import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from itertools import islice
@@ -25,6 +25,7 @@ from night_editor.errors import NightEditorError
 from night_editor.files import FileError
 from night_editor.film import Film, look_at
 from night_editor.ledger import Ledger
+from night_editor.letters import Letters, LettersError
 from night_editor.picture import PictureError, Shot, drawn_anew, read, unfolded
 from night_editor.proof import Change, Moving, NewVideo, Picture, Proof
 from night_editor.text import hidden_characters
@@ -60,6 +61,10 @@ class Refused(NightEditorError):
     """The change was not made, or not for sure. The text tells the model why, and what to do next."""
 
 
+class NeedsNoAnswer(Refused):
+    """The user has seen the comment, and it is dealt with."""
+
+
 @dataclass(frozen=True, slots=True)
 class Swap:
     """One place in a long description: this text, once in there, becomes that."""
@@ -93,6 +98,7 @@ class _Plan:
     was_left: Callable[[], bool] = lambda: False  # somebody stopped waiting before anything could be there
     new: Literal["", "video", "comment"] = ""  # what was not there before, so that there is no way back to it
     made: dict[str, str] = field(default_factory=dict)  # what is known only after writing, for the log
+    answers: str = ""  # the comment this is an answer to
 
     @property
     def way_out(self) -> str:
@@ -277,12 +283,14 @@ class Editor:
         desk: Desk,
         ledger: Ledger,
         archive: Archive,
+        letters: Letters,
         most_a_day: int,
         pause: Callable[[float], None] = time.sleep,
     ) -> None:
         self.youtube = youtube
         self.archive = archive
         self.ledger = ledger
+        self.letters = letters
         self._desk = desk
         self._most = most_a_day
         self._pause = pause
@@ -591,18 +599,21 @@ class Editor:
             answers=f"{said.author}, {said.at[:10]}:\n{said.words}" if said else "",
         )
         made: dict[str, str] = {}
+        written_at = ""
 
         def write() -> str:
             made["comment"] = self.youtube.write_comment(video, text, thread)
             return video.id
 
         def is_done(_: Video) -> bool:
+            nonlocal written_at
             if "comment" in made:
-                return _is_that(self.youtube.comment(made["comment"]), me.id, text)
-            now = self.youtube.thread(answers).replies if answers else self._under(video)
-            found = next((c for c in now if _is_that(c, me.id, text)), None)
+                there: tuple[Comment, ...] = (self.youtube.comment(made["comment"]),)
+            else:
+                there = self.youtube.thread(answers).replies if answers else self._under(video)
+            found = next((c for c in there if _is_that(c, me.id, text)), None)
             if found:
-                made["comment"] = found.id
+                made["comment"], written_at = found.id, found.at
             return found is not None
 
         plan = _Plan(
@@ -622,8 +633,30 @@ class Editor:
             is_done=is_done,
             new="comment",
             made=made,
+            answers=answers,
         )
-        return self._carry_out(plan, check)
+        try:
+            done = self._carry_out(plan, check)
+        except NeedsNoAnswer:
+            self._remember(said, "done")
+            raise
+        self._remember(said, "answered", written_at)
+        return done
+
+    def _remember(self, said: Comment | None, state: Literal["done", "answered"], ours: str = "") -> None:
+        """What became of the comment in the window. Without a memory it only comes up again."""
+        if said:
+            with suppress(LettersError):
+                self.letters.put_away([said.id], state, also=said, ours=ours)
+
+    def put_away(self, comments: list[str], days: int, reason: str) -> list[str]:
+        """Comments that need no answer, or with `days` none before then. Nothing changes on YouTube, so nobody is
+        asked; but it stands in the log."""
+        due = datetime.now(UTC) + timedelta(days=days) if days else None
+        until = {"until": due.isoformat(timespec="seconds")} if due else {}
+        state: Literal["done", "later"] = "later" if due else "done"
+        self.ledger.append("put away", comments=comments, state=state, why=_plain(reason), **until)
+        return self.letters.put_away(comments, state, due)
 
     def _under(self, video: Video) -> tuple[Comment, ...]:
         return tuple(self.youtube.comments(video.id, 100, replies=False))
@@ -757,6 +790,8 @@ class Editor:
             raise Refused(f"{done} changes were made today, and the user allows {self._most} a day")
         if self.ledger.happened_today("answered", wish=plan.wish, answer=Answer.NO.value):
             raise Refused("the user has said no to this very change today. It is not asked again")
+        if plan.answers and self.ledger.happened_today("answered", answers=plan.answers, answer=Answer.DONE.value):
+            raise Refused("the user has said today that this comment needs no answer. It is not asked again")
         if (asked := self.ledger.count_today("asked")) >= self._most * ASKS_FOR_A_CHANGE:
             raise Refused(f"the user was asked {asked} times today. That is enough for one day")
 
@@ -765,7 +800,7 @@ class Editor:
             "video": plan.video.id if plan.video else "",
             "proof": plan.proof.fingerprint,
             "wish": plan.wish,
-        }
+        } | ({"answers": plan.answers} if plan.answers else {})
         self._ask(plan.proof, about, check)
         if not plan.is_still():
             self.ledger.append("not written", **about, why="changed meanwhile")
@@ -785,6 +820,8 @@ class Editor:
             self.ledger.append("given up", **about)
             raise
         self.ledger.append("answered", **about, answer=answer.value)
+        if answer is Answer.DONE:
+            raise NeedsNoAnswer(_no(answer))
         if answer is not Answer.YES:
             raise Refused(_no(answer))
 
@@ -868,6 +905,8 @@ def _no(answer: Answer) -> str:
     match answer:
         case Answer.NO:
             return "the user said no. Do not ask for the same change again; ask them what they would like instead"
+        case Answer.DONE:
+            return "the user said that this comment needs no answer. It is put away: do not offer another one"
         case Answer.NOBODY:
             return "nobody answered, so nothing was changed. Ask the user whether they are there before you try again"
         case Answer.ASLEEP:

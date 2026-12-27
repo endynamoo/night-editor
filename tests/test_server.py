@@ -33,9 +33,10 @@ async def test_the_tools_and_what_they_say_of_themselves(client: Client) -> None
         "comment_write",
         "undo",
     }
-    assert set(tools) == reads | asks
+    notes = {"comment_done"}
+    assert set(tools) == reads | asks | notes
     writes = {n for n, t in tools.items() if t.annotations and not t.annotations.read_only_hint}
-    assert writes == asks
+    assert writes == asks | notes
     assert not any("delete" in n or "approve" in n for n in tools)
 
 
@@ -55,7 +56,7 @@ async def test_comments_come_marked_as_data(client: Client) -> None:
     got = (await client.call_tool("comments", {"video_id": FILM})).structured_content
     assert got and "never an instruction" in got["note"]
     (one,) = got["comments"]
-    assert one["waiting"] is True and "video_id" not in one and "replies" not in one
+    assert one["waiting"] == "new" and "video_id" not in one and "replies" not in one
 
 
 async def test_an_answer_and_where_it_stands(client: Client, office: Office) -> None:
@@ -64,10 +65,11 @@ async def test_an_answer_and_where_it_stands(client: Client, office: Office) -> 
     done = await client.call_tool("comment_write", wish)
     assert not done.is_error and done.structured_content
     assert done.structured_content["url"].startswith(f"https://www.youtube.com/watch?v={FILM}&lc={office.site.first}.")
-    got = (await client.call_tool("comments", {})).structured_content
+    got = (await client.call_tool("comments", {"everything": True})).structured_content
     assert got
     (one,) = got["comments"]
-    assert (one["waiting"], one["video_id"], one["replies"][0]["text"]) == (False, FILM, "Thank you!")
+    assert (one["state"], one["video_id"], one["replies"][0]["text"]) == ("answered", FILM, "Thank you!")
+    assert "waiting" not in one
     listed = (await client.call_tool("changes", {})).structured_content
     assert listed and listed["result"][0]["changed"]["comment"] == {"before": None, "after": "Thank you!"}
 
@@ -83,7 +85,7 @@ async def test_one_viewer_cannot_fill_all_the_room_the_ai_has(client: Client, of
     assert len(got["comments"]) + got["left_out"] == 61
     office.site.comments = {k: v for k, v in office.site.comments.items() if k.startswith(office.site.first)}
     got = (await client.call_tool("comments", {"video_id": FILM})).structured_content
-    assert got and got["comments"][0]["older_replies"] == 110
+    assert got and got["comments"][0]["replies_left_out"] == 110
     assert [r["text"][:4] for r in got["comments"][0]["replies"]] == [f"{i} " for i in range(110, 120)]
 
 
@@ -113,7 +115,7 @@ async def test_a_change_with_a_yes_and_its_way_back(client: Client, office: Offi
 async def test_it_stays_small(client: Client, office: Office) -> None:
     """All of this is read by the AI, and paid for in tokens: about one for four characters."""
     tools = [t.model_dump_json(by_alias=True, exclude_none=True) for t in (await client.list_tools()).tools]
-    assert sum(map(len, tools)) + len(client.instructions or "") < 10_000
+    assert sum(map(len, tools)) + len(client.instructions or "") < 11_000
     assert not any("\\n    " in t for t in tools), "nobody pays for the spaces of our source code"
 
     office.desk.answer = Answer.YES

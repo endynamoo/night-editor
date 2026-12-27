@@ -25,9 +25,19 @@ from night_editor.proof import Proof
 class Answer(Enum):
     YES = "yes"
     NO = "no"
+    DONE = "no answer needed"  # neither these words nor others: the comment is dealt with
     NOBODY = "nobody answered in time"
     ASLEEP = "the time ran out before a yes was possible"
     BROKEN = "the question could not be shown"
+
+
+_WORDS: Final = {
+    "yes": Answer.YES,
+    "no": Answer.NO,
+    "done": Answer.DONE,
+    "nobody": Answer.NOBODY,
+    "asleep": Answer.ASLEEP,
+}
 
 
 class Desk(Protocol):
@@ -140,5 +150,4 @@ class WindowDesk:
             return Answer.BROKEN
         if code != 0 or not same:
             return Answer.BROKEN
-        known = {"yes": Answer.YES, "no": Answer.NO, "nobody": Answer.NOBODY, "asleep": Answer.ASLEEP}
-        return known.get(word, Answer.BROKEN)
+        return _WORDS.get(word, Answer.BROKEN)

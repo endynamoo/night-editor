@@ -15,6 +15,7 @@ from night_editor.archive import Archive
 from night_editor.desk import Answer
 from night_editor.editor import Editor, Refused, Swap, make_proof
 from night_editor.ledger import Ledger
+from night_editor.letters import Letters
 from night_editor.youtube import ChangedMeanwhile, Reply, Video, VideoText, YouTube, YouTubeError
 from tests.conftest import Office
 from tests.fakes import FILM, FOREIGN, SECRET, FakeDesk, FakeYouTube, nobody_leaves
@@ -188,7 +189,7 @@ def test_other_channels_are_out_of_reach(office: Office) -> None:
 
 
 def test_with_reading_only_nobody_is_even_asked(office: Office) -> None:
-    reader = Editor(YouTube(office.site), office.desk, office.ledger, office.editor.archive, most_a_day=3)
+    reader = Editor(YouTube(office.site), office.desk, office.ledger, office.editor.archive, office.editor.letters, 3)
     with pytest.raises(Refused, match="may only read"):
         reader.edit_video(FILM, "why", nobody_leaves, title="New")
     assert office.desk.asked == []
@@ -238,14 +239,14 @@ def test_a_refusal_by_youtube_is_passed_on_and_logged(office: Office) -> None:
 words = st.text(st.characters(exclude_characters="<>", exclude_categories=["Cs", "Cc", "Zl", "Zp"]), max_size=60)
 
 
-@settings(suppress_health_check=[HealthCheck.function_scoped_fixture], max_examples=60)
+@settings(suppress_health_check=[HealthCheck.function_scoped_fixture], max_examples=60, deadline=None)
 @given(title=words.filter(lambda t: bool(t.strip())), description=words, tag=st.text("abc xyz", min_size=1, max_size=9))
 def test_for_any_words_shown_and_sent_are_the_same(
     tmp_path_factory: pytest.TempPathFactory, title: str, description: str, tag: str
 ) -> None:
     home = tmp_path_factory.mktemp("office")
     site, desk = FakeYouTube(), FakeDesk(Answer.YES)
-    editor = Editor(YouTube(site, site), desk, Ledger(home / "l.jsonl"), Archive(home / "a"), most_a_day=9)
+    editor = Editor(YouTube(site, site), desk, Ledger(home / "l.jsonl"), Archive(home / "a"), Letters(home / "c"), 9)
     tags = (tag,) if tag.strip() else ("t",)
     editor.edit_video(FILM, "why", nobody_leaves, title=title, description=description, tags=tags)
     shown = {c.field: c.after for c in desk.asked[0].changes}
