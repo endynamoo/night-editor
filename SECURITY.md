@@ -12,7 +12,8 @@
    it any more either.
 5. **No setting turns the question off.** The settings file knows two numbers, and refuses to start with anything else in it.
 6. **No nagging.** One question at a time, for all sessions together. The words you said no to are not asked again on the same day, however they are
-   explained. With other words they can be, and so the questions of a day have a limit.
+   explained. With other words they can be, and so the questions of a day have a limit. After "Needs no answer" that comment is not asked about again that
+   day, with any words.
 
 7. **Nothing goes public by the way.** An upload is private in any case. Who may see a video is a question of its own, and it says so in red.
 8. **The file that is asked about is the file that is sent.** A video's fingerprint is taken before the question, compared before the preview begins, and
@@ -43,6 +44,9 @@ If you find a way round one of these, please report it.
   code or in numbers, and an @ in front of the real one. `youtube.com.evil.example` is called out like any new link, without an alarm. Hashtags are not.
 - **For what is written under your videos.** A comment is public the moment it is sent, and Night Editor cannot delete it. You can, on YouTube. Google has
   one permission for changing videos and for writing comments: who has allowed the one before version 0.3.0 has allowed the other. Both ask you first.
+- **That your AI shows you every comment.** It can put one away (`comment_done`), and a viewer could try to talk it into that. Nothing is lost: it stands
+  in the log, and `comments` with `everything` shows all of them. The file with what is dealt with (`letters.db`) has ids, times and hashes, no text and no
+  name. `night-editor logout` deletes it.
 - **For everything after an undo.** It brings back title, description, tags, picture, category and visibility, a schedule only while its time has not passed. A spoken language that YouTube had to be told
   stays. A picture that YouTube had picked comes back as one of your own, in the size YouTube shows. What was public may have been seen.
 - **For what a video says of itself.** A video file is sent as it is, with all that its maker wrote into it. The window tells you

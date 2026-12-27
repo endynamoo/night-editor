@@ -49,7 +49,15 @@ async def put_away(client: Client, *comments: str, days: int = 0) -> dict[str, A
 async def answer(client: Client, office: Office, said: Answer, to: str, text: str = "Thank you!") -> str:
     office.desk.answer = said
     wish = {"video_id": FILM, "text": text, "answers": to, "reason": "They liked it"}
-    return str((await client.call_tool("comment_write", wish)).content[0].text)  # type: ignore[union-attr]
+    result = await client.call_tool("comment_write", wish)
+    assert result.is_error is (said is not Answer.YES or not office.site.writes)
+    return str(result.content[0].text)  # type: ignore[union-attr]
+
+
+def many_answers(office: Office, thread: str) -> None:
+    """More than YouTube sends along with a thread."""
+    for i in range(7):
+        office.site.somebody_writes(f"Answer {i}", thread=thread)
 
 
 def moved_on(office: Office, days: float) -> None:
@@ -113,8 +121,7 @@ async def test_an_answer_written_by_hand_is_noticed(client: Client, office: Offi
 
 
 async def test_an_answer_by_hand_among_many_is_noticed_too(client: Client, office: Office) -> None:
-    for i in range(7):
-        office.site.somebody_writes(f"Answer {i}", thread=office.site.first)
+    many_answers(office, office.site.first)
     assert len(await ids(client)) == 1
     office.site.somebody_writes("Thank you all!", thread=office.site.first, author=MINE)
     assert await ids(client) == []
@@ -266,9 +273,54 @@ async def test_later_comes_back_by_itself(client: Client, office: Office) -> Non
     assert list(office.ledger)[-1].fields["until"]
 
 
+async def test_a_long_thread_comes_back_with_a_new_answer(client: Client, office: Office) -> None:
+    many_answers(office, office.site.first)
+    await look(client)
+    await put_away(client, office.site.first)
+    assert await ids(client) == [] == await ids(client)
+    office.site.somebody_writes("Is it free?", thread=office.site.first)
+    (one,) = (await look(client))["comments"]
+    assert [r["text"] for r in one["replies"] if "waiting" in r] == ["Is it free?"]
+    assert [r["text"] for r in one["replies"]] == ["Answer 5", "Answer 6", "Is it free?"], "a little of what was before"
+    assert one["replies_left_out"] == 5
+
+
+async def test_a_long_thread_comes_back_when_it_is_rewritten(client: Client, office: Office) -> None:
+    many_answers(office, office.site.first)
+    office.site.somebody_writes("Thank you all!", thread=office.site.first, author=MINE)
+    assert await ids(client) == [] == await ids(client)
+    office.site.comments[office.site.first]["textDisplay"] = "Which headset do you use?"
+    (one,) = (await look(client))["comments"]
+    assert one["waiting"] == "new"
+    assert one["replies"][-1]["text"] == "Thank you all!", "the AI sees that there was an answer"
+
+
+async def test_a_long_thread_that_is_looked_at_is_not_forgotten(client: Client, office: Office) -> None:
+    many_answers(office, office.site.first)
+    await look(client)
+    await put_away(client, office.site.first)
+    for days in (0, 20, 40, 60):
+        moved_on(office, days)
+        assert await ids(client) == []
+
+
+async def test_first_later_and_then_done(client: Client, office: Office) -> None:
+    await look(client)
+    await put_away(client, office.site.first, days=3)
+    assert await put_away(client, office.site.first) == {"put_away": 1}
+    moved_on(office, 4)
+    assert await ids(client) == []
+
+
+async def test_who_wrote_last_comes_first(client: Client, office: Office) -> None:
+    second = office.site.somebody_writes("Nice!")
+    assert await ids(client) == [second, office.site.first]
+    office.site.somebody_writes("Still there?", thread=office.site.first)
+    assert await ids(client) == [office.site.first, second]
+
+
 async def test_later_comes_back_in_a_long_thread(client: Client, office: Office) -> None:
-    for i in range(7):
-        office.site.somebody_writes(f"Answer {i}", thread=office.site.first)
+    many_answers(office, office.site.first)
     await look(client)
     await put_away(client, office.site.first, days=3)
     assert await ids(client) == [] == await ids(client)

@@ -51,8 +51,12 @@ What is easy to get wrong with YouTube in particular:
 |---|---|
 | `channel`, `videos`, `video` | Names, words, numbers |
 | `stats` | Views, minutes and subscribers day by day |
-| `comments` | Under one video or all, with the answers, and who is still waiting for one. YouTube wants the permission to change things for these, although they are only read |
+| `comments` | What viewers wrote and nobody has dealt with yet, under one video or all. YouTube wants the permission to change things for these, although they are only read |
 | `changes` | What was changed here |
+
+| A note on your computer | |
+|---|---|
+| `comment_done` | Puts a comment away that needs no answer, for good or for some days. If somebody writes there again, it is back. Nothing changes on YouTube |
 
 | Each one asks you | |
 |---|---|
@@ -61,7 +65,7 @@ What is easy to get wrong with YouTube in particular:
 | `video_upload` | A new video, **always private**. It plays in the window, beside its title, description and tags |
 | `video_visibility` | Public, unlisted or private, now or at a time. A question of its own, so that nothing goes public by the way |
 | `video_category` | One or many videos in one question |
-| `comment_write` | A comment or an answer, **only under your own videos**. You see what it answers, and in whose name. It is public at once |
+| `comment_write` | A comment or an answer, **only under your own videos**. You see what it answers, and in whose name. It is public at once. Or you press "Needs no answer", and that comment does not come up again |
 | `undo` | Takes a change back. An upload or a comment it cannot: there is no delete in here |
 
 [What comes next](#what-comes-next).
@@ -106,14 +110,15 @@ permissions.
 
 | | Tokens |
 |---|---|
-| **Being there, in a session where you do not use it** (Claude Code loads the tools only when it needs them) | **464** |
-| All thirteen tools, in a program that always loads everything | 4,127 |
+| **Being there, in a session where you do not use it** (Claude Code loads the tools only when it needs them) | **about 480** |
+| All fourteen tools, in a program that always loads everything | about 4,550 |
 | Reading a video with a description of 2,000 characters | about 1,000 |
 | The ten newest videos with their numbers | about 860 |
 | 28 days of statistics | about 460 |
 | The last three changes | about 420 |
 
-Measured on December 24, 2026, with Claude Code 2.1.358 and Opus 5.6: the same question with and without it. While the window waits for you, nothing is
+Measured on December 24, 2026, with Claude Code 2.1.358 and Opus 5.6: the same question with and without it. The first
+two were measured with thirteen tools (464 and 4,127); what version 0.4.0 has added is reckoned from its length. While the window waits for you, nothing is
 spent. A test keeps it small (`test_it_stays_small`).
 
 ## What it cannot protect you from
@@ -132,7 +137,7 @@ flowchart LR
     You([You]) -- yes or no --> W
     W -- answer --> S
     S -- "only after a yes" --> Y
-    S --> L[(Log and archive)]
+    S --> L[(Log, archive and<br>which comments are dealt with)]
 ```
 
 A change has one way through the code, `Editor._carry_out` in [editor.py](src/night_editor/editor.py): read, show, ask, look again, keep the old,

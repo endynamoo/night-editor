@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.0 (2026-12-27)
+
+- **Comments that are dealt with stay away.** A small database on your computer remembers them, across sessions. `comments` gives only what is new or still
+  open, with a little of what stood before it, and counts the rest. Before, a thread that ended in a viewer's "thanks" came up every time, and the AI
+  offered answers that nobody needed.
+- **"Needs no answer"**, a third button below an answer. "No" still means: not these words. The new one means: no words at all, and the comment is put away.
+- `comment_done` lets the AI put a mere "thanks" away without a window, or bring it up again some days later. Nothing changes on YouTube, and it is in the log.
+- All threads are looked through, not only the newest twenty. So an answer you wrote on your phone is noticed, and so is a new question in an old thread.
+- The database holds ids, times and what became of each comment, never a text or a name. What was not looked up again for 30 days is deleted. Without the
+  file, or with a broken one, everything works as before.
+
 ## 0.3.1 (2026-12-24)
 
 - **"Yes" could not wake up** beside an upright video with two links in its description: the video was one line too tall, and the window asked to be made
