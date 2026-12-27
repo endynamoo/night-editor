@@ -25,7 +25,7 @@ from night_editor.errors import NightEditorError
 from night_editor.files import FileError
 from night_editor.film import Film, look_at
 from night_editor.ledger import Ledger
-from night_editor.letters import Letters, LettersError
+from night_editor.letters import Letters, LettersError, seal
 from night_editor.picture import PictureError, Shot, drawn_anew, read, unfolded
 from night_editor.proof import Change, Moving, NewVideo, Picture, Proof
 from night_editor.text import hidden_characters
@@ -98,7 +98,7 @@ class _Plan:
     was_left: Callable[[], bool] = lambda: False  # somebody stopped waiting before anything could be there
     new: Literal["", "video", "comment"] = ""  # what was not there before, so that there is no way back to it
     made: dict[str, str] = field(default_factory=dict)  # what is known only after writing, for the log
-    answers: str = ""  # the comment this is an answer to
+    answers: str = ""  # the comment this is an answer to, in its wording of now
 
     @property
     def way_out(self) -> str:
@@ -599,21 +599,27 @@ class Editor:
             answers=f"{said.author}, {said.at[:10]}:\n{said.words}" if said else "",
         )
         made: dict[str, str] = {}
-        written_at = ""
 
         def write() -> str:
-            made["comment"] = self.youtube.write_comment(video, text, thread)
+            if said:
+                self._note(lambda: self.letters.sending(said, text))
+            try:
+                made["comment"] = self.youtube.write_comment(video, text, thread)
+            except NoAnswer:
+                raise
+            except YouTubeError:
+                if said:
+                    self._note(lambda: self.letters.not_sent(said, text))
+                raise
             return video.id
 
         def is_done(_: Video) -> bool:
-            nonlocal written_at
             if "comment" in made:
-                there: tuple[Comment, ...] = (self.youtube.comment(made["comment"]),)
-            else:
-                there = self.youtube.thread(answers).replies if answers else self._under(video)
-            found = next((c for c in there if _is_that(c, me.id, text)), None)
+                return _is_that(self.youtube.comment(made["comment"]), me.id, text)
+            now = self.youtube.thread(answers).replies if answers else self._under(video)
+            found = next((c for c in now if _is_that(c, me.id, text)), None)
             if found:
-                made["comment"], written_at = found.id, found.at
+                made["comment"] = found.id
             return found is not None
 
         plan = _Plan(
@@ -633,30 +639,34 @@ class Editor:
             is_done=is_done,
             new="comment",
             made=made,
-            answers=answers,
+            answers=seal(said) if said else "",
         )
         try:
             done = self._carry_out(plan, check)
         except NeedsNoAnswer:
-            self._remember(said, "done")
+            if said:
+                self._note(lambda: self.letters.needs_no_answer(said))
             raise
-        self._remember(said, "answered", written_at)
+        if said:
+            self._note(lambda: self.letters.was_sent(said, text, done.comment))
         return done
 
-    def _remember(self, said: Comment | None, state: Literal["done", "answered"], ours: str = "") -> None:
+    @staticmethod
+    def _note(what: Callable[[], None]) -> None:
         """What became of the comment in the window. Without a memory it only comes up again."""
-        if said:
-            with suppress(LettersError):
-                self.letters.put_away([said.id], state, also=said, ours=ours)
+        with suppress(LettersError):
+            what()
 
     def put_away(self, comments: list[str], days: int, reason: str) -> list[str]:
         """Comments that need no answer, or with `days` none before then. Nothing changes on YouTube, so nobody is
         asked; but it stands in the log."""
-        due = datetime.now(UTC) + timedelta(days=days) if days else None
-        until = {"until": due.isoformat(timespec="seconds")} if due else {}
-        state: Literal["done", "later"] = "later" if due else "done"
-        self.ledger.append("put away", comments=comments, state=state, why=_plain(reason), **until)
-        return self.letters.put_away(comments, state, due)
+        why = _plain(reason)
+        self.ledger.verify()
+        due = self.letters.now() + timedelta(days=days) if days else None
+        if found := self.letters.put_away(comments, due):
+            until = {"until": due.isoformat(timespec="seconds")} if due else {}
+            self.ledger.append("put away", comments=len(found), state="later" if due else "done", why=why, **until)
+        return found
 
     def _under(self, video: Video) -> tuple[Comment, ...]:
         return tuple(self.youtube.comments(video.id, 100, replies=False))
@@ -667,7 +677,7 @@ class Editor:
         found = next((c for c in thread.thread if c.id == comment_id), None)
         if thread.video_id != video.id or found is None:
             raise Refused("that comment is not under this video, or not any more")
-        return replace(found, likes=0, many_replies=0, replies=()), thread.replies
+        return replace(found, likes=0, liked=False, many_replies=0, replies=()), thread.replies
 
     @contextmanager
     def _turn(self, check: Callable[[], None]) -> Iterator[None]:

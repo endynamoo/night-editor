@@ -95,23 +95,26 @@ five threads came up every morning, and the AI offered answers to all of them. Y
 
 `letters.py` keeps one row for each comment and one for each thread. A comment is *open* until something settles it:
 
-- **You answer.** Whoever writes in a thread has read what stood there, so a new word of yours settles all before it, wherever you wrote it. One exception:
-  an answer from Night Editor settles only what had been shown. Somebody may have written while the window was open, and the window did not have that.
+- **You answer by hand.** Whoever writes in a thread has read what stood there, so a new word of yours settles all before it.
+- **You say Yes to an answer here.** That settles the one comment that stood in the window, and no other: somebody may have written while it was open. So the
+  answer is noted before it goes out, and is not taken for one by hand, whoever looks in that moment and however late YouTube lists it.
 - **You press "Needs no answer"**, or the AI puts it away with `comment_done`. That one needs no window: it changes nothing on YouTube, it is in the log, and
-  the comment is back as soon as somebody writes in that thread.
-- **It is rewritten.** Then it is another comment, and open again. We notice by a hash.
+  whatever is written in that thread afterwards is new.
 
-What was never shown is never settled by a tool, not even in a thread that is put away at that moment.
+It is open again if it is rewritten (we notice by a hash), or if you delete your answer. What was never shown cannot be put away.
 
-To find an answer in an old thread, all threads are looked through, a hundred with each request. YouTube sends at most five answers along with each. The
-others are fetched only when their number has changed, or something in the thread is open. So a rewritten answer beyond those five goes unnoticed.
+To find a new question in an old thread, all threads are looked through, a hundred with each request, up to a thousand. YouTube sends at most five answers
+along with each. The others are fetched when their number has changed or something in the thread is open, and otherwise once a week.
 
 **It is a memory and not a safeguard.** Nothing that protects the channel asks it. If the file is lost, broken or from another version, every comment is new
-again, and every answer opens its window as always. That is why a broken file is simply put aside, while a broken log stops all changes.
+again, and every answer opens its window as always. That is why a broken file is simply put aside, while a broken log stops all changes. When in doubt, a
+comment is shown once too often.
 
-**Hardly anything is in it.** Ids, times, a hash, and what became of it. YouTube's policies let a program keep what it got from there for 30 days, then it
-has to be looked up again or go; `recall` deletes what was not, so that it cannot be read out of the file any more either. After a pause longer than that,
-what is older than the last look is not brought up as new.
+**Hardly anything is in it.** Ids, times, hashes, and what became of each. YouTube's policies let a program keep what it got from there for 30 days, then it
+has to be looked up again or go. `recall` deletes what was not, and so that it cannot be read out of the file any more. After a pause longer than that,
+what had been shown before is not brought up as new. The log does not name comments, only how many were put away.
+
+Two sessions share the file. What the other one has written since the memory was read stays as it is, and the thread is looked at again.
 
 A like of yours is shown to the AI. Whether you have given a comment a heart, no program can see.
 

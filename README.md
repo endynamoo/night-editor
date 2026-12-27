@@ -56,7 +56,7 @@ What is easy to get wrong with YouTube in particular:
 
 | A note on your computer | |
 |---|---|
-| `comment_done` | Puts a comment away that needs no answer, for good or for some days. If somebody writes there again, it is back. Nothing changes on YouTube |
+| `comment_done` | Puts a comment away that needs no answer, for good or for some days. Whatever is written there afterwards is new. Nothing changes on YouTube |
 
 | Each one asks you | |
 |---|---|

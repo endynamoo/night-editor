@@ -117,6 +117,9 @@ Version 0.2.0 (pictures, uploads, visibility, categories) had a review of its ow
 without the red line, or to a permission. But a video made for it could show one film in the window and be another, an upload could be logged as not made
 although the video was there, and a "No" could be asked again with a space more.
 
+Version 0.4.0 (which comments are dealt with) had one as well. No way was found to change anything without a "Yes". But a "Yes" or a "Needs no answer" to one
+viewer could hide the question of another, and a comment written while the window was open could get lost.
+
 What was found is closed, but for the emoji mark named above, and the attacks are tests now (`grep -rn "review" tests`).
 
 ## Reporting

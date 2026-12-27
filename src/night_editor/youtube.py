@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 import secrets
 import unicodedata
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from typing import Any, Final, Protocol, Self
@@ -396,16 +396,18 @@ class YouTube:
     def _under(self, video_id: str | None) -> dict[str, str]:
         return {"videoId": self.video(video_id).id} if video_id else {"allThreadsRelatedToChannelId": self.own.id}
 
-    def every_thread(self, video_id: str | None) -> Iterator[Comment]:
-        """All of them, the newest first. YouTube sends at most five answers along with each: `many_replies` says how
-        many there are, and `with_all_answers` fetches them."""
+    def all_threads(self, video_id: str | None) -> tuple[list[Comment], bool]:
+        """The newest thousand, and whether there are more. YouTube sends at most five answers along with each:
+        `many_replies` says how many there are, and `with_all_answers` fetches them."""
+        found: dict[str, Comment] = {}  # one that is written meanwhile moves the others to the next page
         asked = {**_THREADS, "part": "snippet,replies", "maxResults": "100", "order": "time", **self._under(video_id)}
         for _ in range(PAGES_MOST):
             page = self._call("GET", DATA + "commentThreads", asked)
-            yield from map(_thread, page.get("items", []))
+            found |= {t.id: t for t in map(_thread, page.get("items", []))}
             if not (more := page.get("nextPageToken")):
-                break
+                return list(found.values()), False
             asked["pageToken"] = str(more)
+        return list(found.values()), True
 
     def with_all_answers(self, thread: Comment) -> Comment:
         return replace(thread, replies=tuple(self._comments({"parentId": thread.id, "maxResults": "100"})))

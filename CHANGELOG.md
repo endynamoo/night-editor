@@ -7,9 +7,11 @@
   offered answers that nobody needed.
 - **"Needs no answer"**, a third button below an answer. "No" still means: not these words. The new one means: no words at all, and the comment is put away.
 - `comment_done` lets the AI put a mere "thanks" away without a window, or bring it up again some days later. Nothing changes on YouTube, and it is in the log.
-- All threads are looked through, not only the newest twenty. So an answer you wrote on your phone is noticed, and so is a new question in an old thread.
-- The database holds ids, times and what became of each comment, never a text or a name. What was not looked up again for 30 days is deleted. Without the
-  file, or with a broken one, everything works as before.
+- All threads are looked through, up to a thousand, and not only the newest twenty. So an answer you wrote on your phone is noticed, and so is a new question
+  in an old thread.
+- The database holds ids, times and what became of each comment, never a text or a name. What was not looked up again for 30 days is deleted, and
+  `night-editor logout` deletes all of it. Without the file, or with a broken one, everything works as before.
+- Reviewed before publishing; what was found is closed, and the attacks are tests.
 
 ## 0.3.1 (2026-12-24)
 

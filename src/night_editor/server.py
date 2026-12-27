@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from dataclasses import asdict
 from datetime import date
@@ -124,6 +125,7 @@ def _thread(found: Sorted, *, whose: bool, everything: bool) -> tuple[dict[str, 
         return _said(comment) | marks | ({"liked_by_user": True} if marks and comment.liked else {})
 
     shown = said(first) | {"likes": first.likes}
+    there = {first.id, *(c.id for c in some)}
     if whose:
         shown["video_id"] = first.video_id
     if everything:
@@ -132,7 +134,9 @@ def _thread(found: Sorted, *, whose: bool, everything: bool) -> tuple[dict[str, 
         shown["replies"] = [said(c) for c in some]
     if len(some) < len(replies):
         shown["replies_left_out"] = len(replies) - len(some)
-    return shown, {c.id for c in (first, *some)}
+    if hidden := waiting.keys() - there:
+        shown["waiting_left_out"] = len(hidden)
+    return shown, there
 
 
 def _change(cutting: Cutting) -> dict[str, Any]:
@@ -227,21 +231,23 @@ def build(editor: Editor, today: Callable[[], date] = date.today) -> MCPServer:
         """What viewers wrote and nobody has dealt with, under one video or all. `waiting`: `new`, or `open` if shown
         before; the rest is context. `dealt_with` counts other threads."""
         look = inbox.newest(video_id, many) if everything else inbox.waiting(video_id)
+        threads = look.found if everything else look.open
         shown: list[dict[str, Any]] = []
         seen: set[str] = set()
         room = _ROOM
-        for found in look.found[:many]:
+        for found in threads[:many]:
             one, there = _thread(found, whose=video_id is None, everything=everything)
-            room -= len(str(one))
+            room -= len(json.dumps(one, ensure_ascii=False))
             if shown and room < 0:
                 break
             shown.append(one)
             seen |= there
         trouble = inbox.was_shown(look, seen)
         more = {
-            "left_out": len(look.found) - len(shown),
+            "left_out": len(threads) - len(shown),
             "not_looked_at_yet": look.unread,
             "dealt_with": dict(look.quiet),
+            "too_old_to_be_looked_at": look.cut_off and "All but the newest thousand",
             "memory": trouble and f"{trouble}. What was dealt with before may be among these",
         }
         return {
@@ -339,10 +345,10 @@ def build(editor: Editor, today: Callable[[], date] = date.today) -> MCPServer:
         reason: Reason,
         later_days: Annotated[int, Field(ge=0, le=30, description="Or show them then")] = 0,
     ) -> dict[str, Any]:
-        """These need no answer: `comments` stops showing them until somebody writes there. YouTube stays as
-        it is, so nobody is asked."""
+        """These need no answer: `comments` stops showing them, and only them. YouTube stays as it is, so nobody is
+        asked."""
         away = editor.put_away(comments, later_days, reason)
-        missing = [c for c in comments if c.partition(".")[0] not in away]
+        missing = [c for c in comments if c not in away]
         return {"put_away": len(away)} | ({"never_shown": missing} if missing else {})
 
     @server.tool(title="Changes so far", annotations=_READ)

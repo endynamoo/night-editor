@@ -92,14 +92,20 @@ def _login(client: Path | None, *, write: bool) -> int:
 
 def _logout() -> int:
     from night_editor.access import Permission, sign_out  # noqa: PLC0415
-    from night_editor.letters import Letters  # noqa: PLC0415
+    from night_editor.letters import Letters, LettersError  # noqa: PLC0415
 
     gone = [p.value for p in Permission if sign_out(p)]
-    if Letters(Places.of_this_user().letters).forget():
-        gone.append("which comments were dealt with")
+    trouble = ""
+    try:
+        if Letters(Places.of_this_user().letters).forget():
+            gone.append("which comments were dealt with")
+    except LettersError as error:
+        trouble = str(error)
     print(f"Forgotten: {', '.join(gone)}" if gone else "There was nothing to forget.")
     print("To take the permission back at Google as well: https://myaccount.google.com/permissions")
-    return 0
+    if trouble:
+        print(f"But {trouble}. Stop the program that uses it and try again.")
+    return 1 if trouble else 0
 
 
 def _status() -> int:
@@ -124,7 +130,7 @@ def _log() -> int:
     ledger = Ledger(Places.of_this_user().ledger)
     for entry in ledger:
         f = entry.fields
-        more = " ".join(str(f[k]) for k in ("tool", "video", "answer", "state", "why", "change") if k in f)
+        more = " ".join(str(f[k]) for k in ("tool", "video", "answer", "state", "why", "change", "comments") if k in f)
         print(f"{entry.n:>5}  {entry.at}  {entry.event:<16} {more}")
     count, head = ledger.verify()
     print(f"{count} entries, each follows from the one before. The last one: {head[:16]}")

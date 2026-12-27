@@ -27,6 +27,7 @@ class Comment:
     text: str
     picture: bool = False  # a GIF or an image, often without a word
     liked: bool = False  # by the channel itself. Its heart a program cannot see
+    edited: str = ""  # when it was last written; without a change that is `at`
     video_id: str = ""
     many_replies: int = 0  # YouTube sends a few of them along, not always all
     replies: tuple[Comment, ...] = ()
@@ -44,6 +45,7 @@ class Comment:
             text=text.removeprefix("\u200b") if text.startswith("\u200b@") else text,
             picture=bool(s.get("imageUrl")),
             liked=s.get("viewerRating") == "like",
+            edited=str(s.get("updatedAt") or s.get("publishedAt", "")),
         )
 
     @property
